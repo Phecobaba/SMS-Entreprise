@@ -99,7 +99,7 @@ class TeacherResultsWorkspaceTest extends TestCase
         $this->get(route('results.teacher.pair', [$f['classOne'], $f['math']]))
             ->assertOk()->assertSee('Continue scores');
         $this->get(route('results.teacher.entry', $route))
-            ->assertOk()->assertSee('value="81.00"', false);
+            ->assertOk()->assertSee('value="81"', false)->assertDontSee('value="81.00"', false);
         $this->post(route('results.teacher.submit', $route), ['scores' => [$f['component']->id => 84]])
             ->assertRedirect(route('results.teacher.entry', $route));
         app(TenantContext::class)->set($f['school']->id);
@@ -537,6 +537,53 @@ class TeacherResultsWorkspaceTest extends TestCase
         $this->assertWorkbookLimitMessage($tooManyRows, 'more than 5,000 rows');
     }
 
+    public function test_component_order_is_section_scoped_and_shared_by_grid_workbook_and_result_items_without_changing_scores(): void
+    {
+        $f = $this->fixture();
+        $ca = app(ResultConfiguration::class)->addComponent($f['section']->id, 'CA', 20);
+        ResultTemplateComponent::create(['result_template_id' => $f['template']->id, 'assessment_component_id' => $ca->id, 'position' => 2]);
+        $otherSection = Section::create(['name' => 'Primary School', 'head_title' => 'Head Teacher']);
+        $otherComponent = app(ResultConfiguration::class)->addComponent($otherSection->id, 'Primary CA', 20);
+        $result = Result::create([
+            'student_id' => $f['studentA']->id, 'class_arm_id' => $f['armA']->id,
+            'subject_id' => $f['math']->id, 'term_id' => $f['term']->id,
+            'result_template_id' => $f['template']->id, 'status' => 'Draft', 'total_score' => 85,
+        ]);
+        ResultItem::create(['result_id' => $result->id, 'assessment_component_id' => $f['component']->id, 'score' => 70]);
+        ResultItem::create(['result_id' => $result->id, 'assessment_component_id' => $ca->id, 'score' => 15]);
+
+        app(ResultConfiguration::class)->moveComponent($ca, 'up', $f['teacher']);
+
+        $this->assertSame(1, $ca->fresh()->display_order);
+        $this->assertSame(2, $f['component']->fresh()->display_order);
+        $this->assertSame(1, $otherComponent->fresh()->display_order);
+        $this->assertSame(15.0, (float) ResultItem::where('result_id', $result->id)->where('assessment_component_id', $ca->id)->value('score'));
+        $this->assertSame(['CA', 'Exam'], $result->fresh()->items()->with('component')->get()->pluck('component.name')->all());
+
+        $this->actingAs($f['teacher'])->get(route('results.teacher.pair', [$f['classOne'], $f['math']]))
+            ->assertOk()->assertSeeInOrder(['CA', 'Exam'])->assertSeeText('1 of 2 pupils entered');
+        $workbook = $this->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
+        $this->assertStringStartsWith('CA (20)', (string) $this->workbookValue($workbook, 'Scores', 'B1'));
+        $this->assertStringStartsWith('Exam (100)', (string) $this->workbookValue($workbook, 'Scores', 'C1'));
+    }
+
+    public function test_result_workbook_marks_submitted_cells_locked_and_keeps_draft_cells_editable(): void
+    {
+        $f = $this->fixture();
+        $draft = $this->actingAs($f['teacher'])->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
+        $this->assertWorkbookScoreLock($draft, false, '');
+
+        app(TenantContext::class)->set($f['school']->id);
+        $result = Result::create([
+            'student_id' => $f['studentA']->id, 'class_arm_id' => $f['armA']->id,
+            'subject_id' => $f['math']->id, 'term_id' => $f['term']->id,
+            'result_template_id' => $f['template']->id, 'status' => 'Submitted', 'total_score' => 80,
+        ]);
+        ResultItem::create(['result_id' => $result->id, 'assessment_component_id' => $f['component']->id, 'score' => 80]);
+        $locked = $this->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
+        $this->assertWorkbookScoreLock($locked, true, 'Locked');
+    }
+
     private function fixture(): array
     {
         $school = School::create(['name' => 'Oakfield']);
@@ -668,5 +715,23 @@ class TeacherResultsWorkspaceTest extends TestCase
         } catch (ValidationException $exception) {
             $this->assertStringContainsString($message, $exception->errors()['file'][0]);
         }
+    }
+
+    private function assertWorkbookScoreLock(string $contents, bool $locked, string $status): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'result-lock-xlsx-');
+        file_put_contents($path, $contents);
+        $book = IOFactory::load($path);
+        $sheet = $book->getSheetByName('Scores');
+        $locked
+            ? $this->assertNotSame('unprotected', $sheet->getStyle('B2')->getProtection()->getLocked())
+            : $this->assertSame('unprotected', $sheet->getStyle('B2')->getProtection()->getLocked());
+        $this->assertSame($status, (string) $sheet->getCell('C2')->getValue());
+        if ($locked) {
+            $this->assertSame('E7E9E7', $sheet->getStyle('B2')->getFill()->getStartColor()->getRGB());
+            $this->assertTrue($sheet->getStyle('C2')->getFont()->getItalic());
+        }
+        $book->disconnectWorksheets();
+        unlink($path);
     }
 }

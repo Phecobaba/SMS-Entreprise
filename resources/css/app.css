@@ -164,21 +164,22 @@ body:has(.oak-public-header) main { margin-top: 5rem; }
 .oak-mobile-tabs { display: none; }
 
 /* Dashboard reference rollout: shared desktop/sidebar and mobile band. */
-.oak-app-shell { grid-template-columns: 150px minmax(0,1fr); grid-template-rows: minmax(100vh,auto); grid-template-areas: 'sidebar content'; }
+.oak-app-shell { grid-template-columns: 236px minmax(0,1fr); grid-template-rows: minmax(100vh,auto); grid-template-areas: 'sidebar content'; }
 .oak-app-shell > [x-persist] { display: contents; }
-.oak-app-shell-dense { grid-template-columns: 170px minmax(0,1fr); }
+.oak-app-shell-dense { grid-template-columns: 236px minmax(0,1fr); }
 .oak-header { display: none; }
-.oak-sidebar { padding: 18px 12px 16px; min-height: 100vh; position: sticky; top: 0; height: 100vh; }
+.oak-sidebar { width:236px; min-width:236px; flex:none; padding: 18px 12px 16px; min-height: 100vh; position: sticky; top: 0; height: 100vh; }
 .oak-sidebar-brand { min-height: 60px; margin: 0 4px 32px; }
+.oak-brand-lockup { display:block; width:100%; max-width:196px; max-height:58px; object-fit:contain; }
+.oak-header .oak-brand-lockup { display:none; }
 .oak-logo-crop { display: block; position: relative; width: 38px; height: 38px; flex: 0 0 38px; overflow: hidden; border-radius: 50%; background: var(--color-brand-teal); }
 .oak-logo-mark { position: absolute; width: 65px; height: 65px; max-width: none; top: -1px; left: -13px; }
-.oak-sidebar .oak-school-name { display: block; flex: 1 1 auto; min-width: 0; overflow: visible; color: var(--color-brand-cream); font-size: .68rem; line-height: 1.15; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
-.oak-app-shell-dense .oak-sidebar .oak-school-name { font-size: .68rem; }
+.oak-sidebar .oak-school-name { display:none; }
 .oak-sidebar-links { gap: 3px; overflow-y: auto; }
 .oak-sidebar-links a { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 7px 9px; font-size: .88rem; border-radius: 7px; }
 .oak-nav-icon { display: inline-grid; width: 18px; height: 18px; flex: 0 0 18px; place-items: center; }
 .oak-nav-icon svg { width: 16px; height: 16px; }
-.oak-nav-group { display: block; color: #9db2b2; font-size: .72rem; padding: 14px 10px 3px; }
+.oak-nav-group { color: #9db2b2; font-size: .72rem; padding: 14px 10px 3px; white-space:nowrap; }
 .oak-nav-parent > summary { display: grid; grid-template-columns: 18px minmax(0,1fr) 16px; align-items: center; gap: 11px; min-height: 44px; padding: 7px 9px; border-radius: 7px; color: #D9E6E3; cursor: pointer; font-size: .88rem; list-style: none; }
 .oak-nav-parent > summary::-webkit-details-marker { display: none; }
 .oak-nav-parent > summary > svg { width: 16px; transition: transform .15s; }
@@ -1348,11 +1349,10 @@ label:has(> input[name="is_required"]) {
 .oak-app-shell { grid-template-columns:264px minmax(0,1fr); }
 .oak-app-shell-dense { grid-template-columns:264px minmax(0,1fr); }
 .oak-sidebar { padding:0; background:var(--teal-800); color:#EEF3F2; overflow:hidden; }
-.oak-sidebar-head { display:flex; align-items:center; gap:4px; flex:none; min-height:76px; padding:8px; border-bottom:1px solid rgb(248 242 149 / 25%); }
+.oak-sidebar-head { display:flex; align-items:center; gap:4px; flex:none; min-height:88px; padding:8px; border-bottom:1px solid rgb(248 242 149 / 25%); }
 .oak-sidebar-brand { flex:1; min-width:0; min-height:44px; margin:0; padding:0; gap:8px; color:var(--yellow); }
 .oak-brand-mark { width:40px; height:40px; flex:0 0 40px; object-fit:contain; }
-.oak-sidebar .oak-school-name { display:block; overflow:visible; color:var(--yellow); font:700 .72rem/1.12 Georgia,'Times New Roman',serif; white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
-.oak-header .oak-school-name { display:block; overflow:visible; color:var(--yellow); font:700 1rem/1.2 Georgia,'Times New Roman',serif; white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+.oak-sidebar .oak-school-name,.oak-header .oak-school-name { display:none; }
 .oak-sidebar-close,.oak-menu-button { display:none; place-items:center; flex:0 0 44px; width:44px; height:44px; border:0; border-radius:8px; background:transparent; color:var(--yellow); }
 .oak-sidebar-scrim { display:none; }
 .oak-sidebar-links { padding:8px 12px; gap:2px; }
@@ -1397,8 +1397,9 @@ label:has(> input[name="is_required"]) {
 .lg-main { padding:32px 24px; }
 .lg-card { max-width:400px; gap:16px; }
 .lg-card h1 { color:var(--teal-900); }
-.lg-top { background:var(--teal-800); color:var(--yellow); }
-.lg-top .oak-school-name { color:var(--yellow); }
+.lg-top { background:var(--teal-800) var(--oak-auth-photo) center/cover no-repeat; color:var(--yellow); position:relative; isolation:isolate; }
+.lg-top::before { content:""; position:absolute; inset:0; z-index:0; background:rgb(46 79 86 / 86%); }
+.lg-top .oak-brand-mark { position:relative; z-index:1; }
 .lg-spinner { display:none; width:18px; height:18px; border:3px solid rgb(255 255 255 / 40%); border-top-color:#fff; border-radius:50%; animation:oak-auth-spin .8s linear infinite; }
 .lg-form button[aria-busy="true"] .lg-spinner { display:block; }
 .lg-form button[aria-busy="true"] { opacity:1; }
@@ -1412,7 +1413,7 @@ label:has(> input[name="is_required"]) {
     .oak-header .oak-bell { color:var(--yellow); }
     .oak-header-intro { display:none; }
     .oak-menu-button { display:grid; }
-    .oak-sidebar { display:flex; position:fixed; z-index:90; inset:0 auto 0 0; width:min(300px,86vw); height:100dvh; transform:translateX(-105%); transition:transform .2s ease; }
+    .oak-sidebar { display:flex; position:fixed; z-index:90; inset:0 auto 0 0; width:min(300px,86vw); min-width:min(300px,86vw); height:100dvh; transform:translateX(-105%); transition:transform .2s ease; }
     .oak-sidebar-close { display:grid; }
     body[data-sidebar-open] .oak-sidebar { transform:none; }
     .oak-sidebar-scrim { position:fixed; z-index:80; inset:0; width:100%; height:100%; border:0; background:rgb(36 63 69 / 60%); }
@@ -1423,18 +1424,34 @@ label:has(> input[name="is_required"]) {
 @media(max-width:767px) {
     .oak-app-shell,.oak-app-shell-dense { display:block; }
     .oak-menu-button { display:none; }
-    .oak-header .oak-brand-mark { width:44px; height:44px; flex-basis:44px; }
-    .oak-header .oak-school-name { flex:1 1 auto; max-width:none; font-size:clamp(.68rem,3vw,.94rem); }
+    .oak-header .oak-brand-mark { display:block; width:44px; height:44px; flex-basis:44px; object-fit:contain; }
     .oak-mobile-tabs > a,.oak-mobile-tabs > button { min-height:64px; font-size:.72rem; font-weight:700; }
     .oak-mobile-tabs > a:hover,.oak-mobile-tabs > button:hover { outline:0; }
     .oak-ticker-pause { min-width:76px; padding:0 8px; font-size:.75rem; }
     .oak-ticker-static { text-overflow:clip; }
-    .lg { grid-template-rows:auto 1fr; min-height:100dvh; }
+    .lg { grid-template-columns:1fr; grid-template-rows:auto 1fr; min-height:100dvh; }
     .lg-brand { display:none; }
     .lg-top { display:flex; min-height:76px; padding:12px 16px; gap:12px; }
     .lg-top .oak-school-name { font-size:1rem; }
     .lg-main { padding:24px 18px 40px; }
 }
+
+/* R2.1: locked score rows, compact score summaries and fixed shell branding. */
+.oak-nav-group > span { min-width:0; white-space:nowrap; }
+.eg .pn .tr-pill { display:inline-flex; margin:6px 0 0 28px; }
+.eg input:disabled { border-color:#c9cfcd; background:#edf0ef; color:#52656a; cursor:not-allowed; opacity:1; }
+.eg .eg-locked-row td,.eg tbody tr.eg-locked-row:nth-child(even) td { background:#f4f5f2; }
+.eg .eg-locked-row td:first-child,.eg tbody tr.eg-locked-row:nth-child(even) td:first-child { background:#f4f5f2; }
+.eg-save .cnt { display:grid; gap:2px; }
+.eg-save .cnt > span { color:#52656a; font-size:.82rem; }
+.lg-card .oak-link { display:inline-flex; align-items:center; min-height:44px; }
+.ad-payment-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select,button) { min-height:44px!important; }
+.ad-payment-page :is(a,button) { min-width:44px; }
+.ad-payment-page table :is(a,button) { display:inline-flex; align-items:center; min-height:44px; }
+.ad-payment-page table form.inline { display:inline-flex; }
+label:has(> input[name="is_required"]) { min-height:44px; }
+label:has(> input[name="is_required"]) + button,
+form:has(> input[name="is_required"]) button { min-width:44px; }
 
 /* Wave 2B-2 Priority A: subject teachers, subject setup, My class and roll. */
 .b2-page { max-width:1120px; }

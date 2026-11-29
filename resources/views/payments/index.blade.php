@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Payments</title>@vite(['resources/css/app.css', 'resources/js/app.js'])</head>
 <body class="min-h-screen bg-slate-100 p-5 text-slate-900">
-@include('core._shell-start')<main class="mx-auto max-w-5xl space-y-6 rounded-lg bg-white p-7 shadow">
+@include('core._shell-start')<main class="ad-payment-page mx-auto max-w-5xl space-y-6 rounded-lg bg-white p-7 shadow">
 <h1 class="text-2xl font-bold">Bursar / Payments</h1>
 @if(session('status'))<p class="rounded bg-green-50 p-3">{{ session('status') }}</p>@endif
 @if($errors->any())<div class="rounded bg-red-50 p-3">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif

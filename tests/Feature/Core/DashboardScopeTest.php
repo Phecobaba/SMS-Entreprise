@@ -182,7 +182,7 @@ class DashboardScopeTest extends TestCase
             ->assertDontSee('aria-label="Items waiting,', false);
     }
 
-    public function test_phone_header_school_name_has_no_truncation_classes(): void
+    public function test_phone_header_uses_accessible_logo_without_adjacent_school_name(): void
     {
         $f = $this->fixture();
         $f['school']->update(['name' => 'Oakfield International Schools Early Years Primary Secondary']);
@@ -190,9 +190,9 @@ class DashboardScopeTest extends TestCase
         $response = $this->actingAs($f['admin'])->get(route('dashboard'))->assertOk();
         preg_match('/<header class="oak-header".*?<\/header>/s', $response->getContent(), $header);
 
-        $this->assertStringContainsString('oak-header-school-name', $header[0] ?? '');
-        $this->assertStringContainsString('Oakfield International Schools Early Years Primary Secondary', $header[0] ?? '');
-        $this->assertDoesNotMatchRegularExpression('/\b(?:truncate|text-ellipsis|whitespace-nowrap)\b/', $header[0] ?? '');
+        $this->assertStringContainsString('class="oak-brand-mark"', $header[0] ?? '');
+        $this->assertStringContainsString('alt="Oakfield International School"', $header[0] ?? '');
+        $this->assertStringNotContainsString('Oakfield International Schools Early Years Primary Secondary', $header[0] ?? '');
     }
 
     public function test_dashboard_explanatory_tooltips_are_limited_to_admin_and_head(): void

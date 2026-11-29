@@ -339,6 +339,7 @@ const bootResultScoreGrids = () => {
         let dirty = false;
         const bands = JSON.parse(grid.dataset.bands || '[]');
         const subjectTotal = Number(grid.dataset.subjectTotal || 100);
+        const displayScore = (value) => Number.isFinite(Number(value)) ? String(Number(value)) : '';
         const grade = (value) => {
             const percentage = subjectTotal > 0 ? Math.round((value / subjectTotal) * 100) : 0;
             return bands.find((band) => percentage >= band.min && percentage <= band.max)?.grade || '';
@@ -360,8 +361,8 @@ const bootResultScoreGrids = () => {
             const summary = row.querySelector('.sum');
             const totalCell = row.querySelector('.tot');
             const gradeCell = row.querySelector('.gr');
-            if (summary) summary.textContent = entered ? `Total ${total}` : 'Not entered';
-            if (totalCell) totalCell.textContent = entered ? String(total) : '';
+            if (summary) summary.textContent = entered ? `Total ${displayScore(total)}` : 'Not entered';
+            if (totalCell) totalCell.textContent = entered ? displayScore(total) : '';
             if (gradeCell) gradeCell.textContent = entered ? grade(total) : '';
         };
         const updateCount = () => {
@@ -369,6 +370,8 @@ const bootResultScoreGrids = () => {
             const entered = rows.filter((row) => [...row.querySelectorAll('input[data-max]')].some((input) => input.value.trim() !== '')).length;
             const count = form?.querySelector('[data-score-count]');
             if (count) count.textContent = String(entered);
+            const blank = form?.querySelector('[data-score-blank]');
+            if (blank) blank.textContent = String(Math.max(0, rows.length - entered));
         };
         grid.addEventListener('input', (event) => {
             if (!(event.target instanceof HTMLInputElement)) return;

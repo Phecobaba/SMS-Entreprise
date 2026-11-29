@@ -23,7 +23,10 @@ class Result extends Model
 
     public function items(): HasMany
     {
-        return $this->hasMany(ResultItem::class);
+        return $this->hasMany(ResultItem::class)
+            ->orderBy(AssessmentComponent::select('display_order')
+                ->whereColumn('assessment_components.id', 'result_items.assessment_component_id'))
+            ->orderBy('id');
     }
 
     public function template(): BelongsTo

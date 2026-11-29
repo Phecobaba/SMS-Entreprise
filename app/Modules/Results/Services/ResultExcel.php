@@ -20,6 +20,7 @@ use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Style\Protection;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
@@ -61,6 +62,19 @@ class ResultExcel
             $pupilContext = app(ResultEntryGrid::class)->pupil($actor, $armId, $student->id);
             $this->buildPupilSheet($sheet, $pupilContext, $identityRows);
         }
+        $sectionName = $context['arm']->schoolClass?->level?->section?->name ?? '';
+        $book->getProperties()->setTitle($context['armLabel'].' class results · '.$context['term']->name);
+        app(SchoolExcel::class)->addInstructions($book, [
+            'Class: '.$context['armLabel'],
+            'Subject: All offered Subjects',
+            'Term: '.$context['term']->name,
+            'Session: '.($context['term']->session?->name ?? ''),
+            'Section: '.$sectionName,
+            'Enter only whole or half marks in the score cells.',
+            'Leave a cell blank to keep its current score unchanged.',
+            'Grey cells are already submitted or approved and cannot be changed here.',
+            'Do not rename sheets or change headings. Upload the completed .xlsx file and review the preview before applying.',
+        ]);
         app(ExcelIdentity::class)->add($book, $this->signedMetadata($this->metadata('class', $context['arm']->class_id, $context['term']->id, [
             'arm_id' => $armId,
             'session_id' => $context['term']->session_id,
@@ -149,6 +163,7 @@ class ResultExcel
         foreach ($components as $entry) {
             $headers[] = $entry->component->name.' ('.app(SchoolExcel::class)->number($entry->component->max_score).')';
         }
+        $headers[] = 'Status';
         $sheet->fromArray($headers, null, 'A1');
         $identityRows = [];
         foreach ($context['students'] as $rowIndex => $student) {
@@ -168,18 +183,34 @@ class ResultExcel
                     $sheet->getStyle($cell)->getProtection()->setLocked(Protection::PROTECTION_UNPROTECTED);
                     app(SchoolExcel::class)->decimalValidation($sheet, $cell, (float) $entry->component->max_score);
                 }
+                $sheet->getStyle($cell)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_GENERAL);
+                if ($locked) {
+                    $sheet->getStyle($cell)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE7E9E7');
+                }
                 $identityRows[] = [$sheet->getTitle(), $student->id, $context['subject']->id, $componentId, $cell, $entry->component->max_score, $locked ? 'locked' : ''];
+            }
+            $statusCell = Coordinate::stringFromColumnIndex(count($headers)).$row;
+            if (in_array($result?->status, ['Submitted', 'Approved'], true) || $context['cbtComponentIds']->isNotEmpty()) {
+                $sheet->setCellValue($statusCell, 'Locked');
+                $sheet->getStyle($statusCell)->getFont()->setItalic(true);
             }
         }
         $lastColumn = Coordinate::stringFromColumnIndex(count($headers));
         app(SchoolExcel::class)->styleTable($sheet, 'A1:'.$lastColumn.max(2, $context['students']->count() + 1));
         $sheet->getColumnDimension('A')->setWidth(31);
         for ($index = 2; $index <= count($headers); $index++) {
-            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($index))->setWidth(12);
+            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($index))->setWidth($index === count($headers) ? 14 : 12);
         }
         $sheet->getProtection()->setSheet(true);
+        $book->getProperties()->setTitle($context['pairLabel'].' · '.$context['term']->name);
         app(SchoolExcel::class)->addInstructions($book, [
+            'Class: '.$context['class']->name,
+            'Subject: '.$context['subject']->name,
+            'Term: '.$context['term']->name,
+            'Session: '.($context['term']->session?->name ?? ''),
+            'Section: '.($context['class']->level?->section?->name ?? ''),
             'Enter only whole or half marks in the score cells.', 'Leave a cell blank to keep its current score unchanged.',
+            'Grey cells are already submitted or approved and cannot be changed here.',
             'Do not rename sheets or change headings. Upload the completed .xlsx file and review the preview before applying.',
         ]);
         app(ExcelIdentity::class)->add($book, $this->signedMetadata($this->metadata('subject', $context['class']->id, $context['term']->id, [
@@ -201,7 +232,7 @@ class ResultExcel
         $sheet->setCellValue('I4', 'Session')->setCellValue('J4', app(SchoolExcel::class)->safeText($context['term']?->session?->name ?? ''));
         $components = $context['subjects']->isNotEmpty()
             ? app(ResultTemplateResolver::class)->forClassArm($context['arm']->id)?->components ?? collect() : collect();
-        $headers = ['Subject', ...$components->pluck('component.name')->all(), 'Total', 'Grade', "Teacher's comment"];
+        $headers = ['Subject', ...$components->pluck('component.name')->all(), 'Total', 'Grade', "Teacher's comment", 'Status'];
         $headerRow = 6;
         $sheet->fromArray($headers, null, 'A'.$headerRow);
         $row = $headerRow + 1;
@@ -219,6 +250,7 @@ class ResultExcel
             $result = $context['results']->get($subject->id);
             $items = $result?->items?->keyBy('assessment_component_id') ?? collect();
             $componentColumns = [];
+            $rowLocked = false;
             foreach ($components as $componentIndex => $entry) {
                 $column = Coordinate::stringFromColumnIndex($componentIndex + 2);
                 $cell = $column.$row;
@@ -226,12 +258,17 @@ class ResultExcel
                 $componentId = $entry->assessment_component_id;
                 $locked = in_array($result?->status, ['Submitted', 'Approved'], true)
                     || $this->isCbtComponent($context['arm']->class_id, $subject->id, $context['term']->id, $componentId);
+                $rowLocked = $rowLocked || $locked;
                 if ($items->has($componentId)) {
                     $sheet->setCellValue($cell, (float) $items[$componentId]->score);
                 }
                 if (! $locked) {
                     $sheet->getStyle($cell)->getProtection()->setLocked(Protection::PROTECTION_UNPROTECTED);
                     app(SchoolExcel::class)->decimalValidation($sheet, $cell, (float) $entry->component->max_score);
+                }
+                $sheet->getStyle($cell)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_GENERAL);
+                if ($locked) {
+                    $sheet->getStyle($cell)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE7E9E7');
                 }
                 $identityRows[] = [$sheet->getTitle(), $context['student']->id, $subject->id, $componentId, $cell, $entry->component->max_score, $locked ? 'locked' : ''];
             }
@@ -245,6 +282,11 @@ class ResultExcel
             $percentage = 'ROUND('.$totalColumn.$row.'/'.$subjectTotal.'*100,0)';
             $sheet->setCellValue($gradeColumn.$row, $this->bandFormula($percentage, $bands, 'grade'));
             $sheet->setCellValue($commentColumn.$row, $this->bandFormula($percentage, $bands, 'remark'));
+            if ($rowLocked) {
+                $statusCell = Coordinate::stringFromColumnIndex(count($headers)).$row;
+                $sheet->setCellValue($statusCell, 'Locked');
+                $sheet->getStyle($statusCell)->getFont()->setItalic(true);
+            }
             $row++;
         }
         $totalColumn = Coordinate::stringFromColumnIndex(count($components) + 2);

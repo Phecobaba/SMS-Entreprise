@@ -40,7 +40,7 @@ class ResultConfigurationController extends Controller
             ? $request->query('step') : 'components';
         $isAdmin = $access->isAdmin($actor);
         $locked = ! $isAdmin && $selectedSectionId === null;
-        $components = AssessmentComponent::with('section')->withCount(['resultItems', 'templateEntries'])->orderBy('name');
+        $components = AssessmentComponent::with('section')->withCount(['resultItems', 'templateEntries'])->orderBy('display_order')->orderBy('id');
         $schemes = GradingScheme::with(['bands', 'section'])->withCount('templates')->orderBy('name');
         $currentTerm = $calendar->currentTerm();
         $templates = ResultTemplate::with(['components.component', 'scheme.section', 'section', 'level.section', 'schoolClass', 'retiredBy'])
@@ -69,7 +69,7 @@ class ResultConfigurationController extends Controller
             ->selectRaw('result_templates.grading_scheme_id, count(results.id) as aggregate')
             ->groupBy('result_templates.grading_scheme_id')->pluck('aggregate', 'result_templates.grading_scheme_id');
         $schemeOptions = GradingScheme::with('section')->when($selectedSectionId, fn (Builder $query) => $query->where('section_id', $selectedSectionId))->orderBy('name')->get();
-        $componentOptions = AssessmentComponent::with('section')->when($selectedSectionId, fn (Builder $query) => $query->where('section_id', $selectedSectionId))->orderBy('name')->get();
+        $componentOptions = AssessmentComponent::with('section')->when($selectedSectionId, fn (Builder $query) => $query->where('section_id', $selectedSectionId))->orderBy('display_order')->orderBy('id')->get();
         $coverageSchemes = (clone $schemes)->with('bands')->get();
 
         $selectedSection = $selectedSectionId ? Section::find($selectedSectionId) : null;
@@ -147,6 +147,16 @@ class ResultConfigurationController extends Controller
         $configuration->deleteComponent($component, $request->user());
 
         return redirect()->route('results.configuration')->with('status', 'Assessment component deleted.');
+    }
+
+    public function moveComponent(AssessmentComponent $component, Request $request, ResultConfiguration $configuration, ResultConfigurationAccess $access): RedirectResponse
+    {
+        $access->assertComponent($request->user(), $component);
+        $data = $request->validate(['direction' => ['required', Rule::in(['up', 'down'])]]);
+        $configuration->moveComponent($component, $data['direction'], $request->user());
+
+        return redirect()->route('results.configuration', ['section' => $component->section_id, 'step' => 'components'])
+            ->with('status', 'Assessment component order saved.');
     }
 
     public function scheme(Request $request, ResultConfiguration $configuration, ResultConfigurationAccess $access, TenantContext $context): RedirectResponse

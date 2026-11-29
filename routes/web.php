@@ -448,6 +448,7 @@ Route::middleware(['auth', 'can:view_results_workspace'])->prefix('results')->na
     Route::put('/sections/{section}/subject-total', [ResultConfigurationController::class, 'subjectTotal'])->middleware('can:manage_result_configuration')->name('subject-total.update');
     Route::put('/sections/{section}/entry-mode', [ResultConfigurationController::class, 'entryMode'])->middleware('can:manage_result_configuration')->name('entry-mode.update');
     Route::put('/components/{component}', [ResultConfigurationController::class, 'updateComponent'])->middleware('can:manage_result_configuration')->name('components.update');
+    Route::post('/components/{component}/move', [ResultConfigurationController::class, 'moveComponent'])->middleware('can:manage_result_configuration')->name('components.move');
     Route::delete('/components/{component}', [ResultConfigurationController::class, 'destroyComponent'])->middleware('can:manage_result_configuration')->name('components.destroy');
     Route::post('/schemes', [ResultConfigurationController::class, 'scheme'])->middleware('can:manage_result_configuration')->name('schemes.store');
     Route::post('/schemes/{scheme}/copy', [ResultConfigurationController::class, 'copyScheme'])->middleware('can:manage_result_configuration')->name('schemes.copy');

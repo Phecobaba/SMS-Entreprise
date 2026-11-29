@@ -70,6 +70,34 @@ number. Passwords are never stored in this repository.
 
 ## Completed
 
+- **R2.1 — visual fix pass (completed 2026-11-29).** Signed-in branding now
+  uses the accessible transparent lockup or mark without adjacent school-name
+  text; the desktop sidebar has a fixed non-shrinking column and content/grids
+  own their overflow. Sign-in and recovery screens use the existing building
+  WebP, slate overlay and transparent logo, including the corrected one-column
+  phone layout. Result entry uses compact whole-or-half score display, live
+  totals/grades, any-score entered counts, blank counts and visibly locked
+  Submitted/Approved rows. Assessment components now have Section-scoped
+  display order with no-JavaScript Move up/down controls used by grids,
+  workbooks, reviews and report cards without changing stored scores. Result
+  workbooks add context, General number formatting and grey/italic Locked
+  presentation while preserving identity, validation and protection. The
+  guarded QA server passed its exact database-path proof; an automated sweep
+  covered **276 role/route/viewport states** for all seven seeded roles at
+  1280px, 768px and 390px with no page-wide overflow, vertical text or console
+  errors. The sweep also corrected the auth breakpoint and small Payment-page
+  controls; remaining raw small checkbox inputs are wrapped by 44px labels.
+  The QA School Profile logo request used the development `APP_URL` port rather
+  than the proven QA port, so that QA-only broken preview is recorded rather
+  than treated as a production presentation defect. Dedicated combined-role
+  navigation remains covered by the feature suite rather than a seeded browser
+  account. PHP 8.2 passed **354 tests / 4,230 assertions** in **510.38s**;
+  Pint, `git diff --check` and the production Vite build passed. QA data,
+  screenshots, browser profiles and temporary scripts were deleted, and the
+  persistent development database fingerprint was unchanged. Migration
+  `2026_11_29_000100_add_display_order_to_assessment_components.php` remains
+  pending for the owner. Definition of Done met.
+
 - **R2 — Excel workbooks, school grade-sheet format, Subject groups and bulk
   Move to arm (completed 2026-11-29).** Staff-facing bulk exchange now uses
   `.xlsx`: signed Result workbooks for assigned Subject/Class pairs and
@@ -2089,6 +2117,11 @@ Phase 4 exit criteria are verified below for historical handoff context.
 
 ## Decisions Log
 
+| 2026-11-29 | Logo areas use only the accessible transparent Oakfield lockup (or the mark where the lockup is too narrow); adjacent visible school-name text is removed. The sidebar has a fixed non-shrinking width, the content column may shrink, and wide grids scroll inside their own container. | Supersedes the earlier visible-name rule only inside logo areas and prevents the one-letter-per-line shell failure. | Owner decisions: R2.1 |
+| 2026-11-29 | Sign-in, forgot-password, reset-password and first-time password pages use the existing school-building WebP under a slate overlay with the transparent logo; the public Apply page is unchanged. | Gives every authentication page one consistent lightweight identity without changing the public admissions flow. | Owner decisions: R2.1 |
+| 2026-11-29 | Result score pages use compact whole-or-half display, live total/grade, a counter based on any entered score, and visibly locked Submitted/Approved rows. | Aligns the existing server-authoritative workflow with the approved entry references without changing permissions or state transitions. | Owner decisions: R2.1 |
+| 2026-11-29 | Assessment components have a Section-scoped display order that may be moved while in use and is applied to grids, Excel workbooks, review pages and report cards; reordering never changes stored scores. | Component order is presentation metadata rather than a Result lock or scoring change. | Owner decisions: R2.1 |
+| 2026-11-29 | Result workbooks show locked score cells in grey with a Locked status, keep editable cells white, use General number formatting, and include Class/Subject/Term/Session/Section context in Instructions and document properties. | Makes workbook editability clear while preserving signed identity, validation, formulas and sheet protection. | Owner decisions: R2.1 |
 | 2026-11-29 | All staff-facing bulk files are `.xlsx` only. Result, CBT-question and Student-import workbooks share the school's grade-sheet styling; uploads reject other extensions, macro-enabled files, oversized/over-row workbooks and altered hidden Result identities. | Gives staff one familiar file type while keeping server-side validation authoritative. | Owner decisions: R2 |
 | 2026-11-29 | Subject-teacher workbooks contain one assigned Subject/Class pair; Class-manager workbooks contain one protected pupil tab per pupil with server-generated formulas and a very-hidden signed identity sheet. Upload is Preview then Apply, blank cells preserve data, explicit zero is saved, and Submitted/Approved or CBT-fed cells are skipped. | Supports offline entry without trusting names, tab labels or workbook formulas. | Owner decisions: R2 |
 | 2026-11-29 | Subjects may have an optional display-only Group and display order. Heads may add/edit Subjects and Class-subject links only within their assigned Section through `manage_section_subjects`; quick bulk creation and same-Section class copying are previewed, idempotent and audited. | Supports sub-subject setup without changing Result totals or report cards. | Owner decisions: R2 |

@@ -468,7 +468,9 @@ progress. Per-question review remains tied to the exact attempt id.
   one exists. Every template component set must add up to it. It locks once a
   Result uses a template in the Section. Stored Result scores are not rewritten.
 - **assessment_components** — id, school_id, section_id, name (CA1, CA2,
-  Assignment, Exam), max_score — defines **how a total is built**. The
+  Assignment, Exam), max_score, display_order (Section-scoped presentation
+  order used by Result grids, workbooks, review and report cards; safe to
+  change while in use) — defines **how a total is built**. The
   `(school_id, section_id)` same-school foreign key is indexed and the name is
   unique within the Section. Its Section is required, chosen at creation and
   immutable. Admin manages any Section; a Head with

@@ -26,7 +26,31 @@ class ResultConfiguration
             throw ValidationException::withMessages(['max_score' => 'The maximum score must be greater than zero and no more than the Section Subject total.']);
         }
 
-        return AssessmentComponent::create(['section_id' => $sectionId, 'name' => $name, 'max_score' => $maxScore]);
+        $nextOrder = (int) AssessmentComponent::where('section_id', $sectionId)->max('display_order') + 1;
+
+        return AssessmentComponent::create(['section_id' => $sectionId, 'name' => $name, 'max_score' => $maxScore, 'display_order' => $nextOrder]);
+    }
+
+    public function moveComponent(AssessmentComponent $component, string $direction, User $actor): void
+    {
+        DB::transaction(function () use ($component, $direction, $actor): void {
+            $ordered = AssessmentComponent::where('section_id', $component->section_id)
+                ->orderBy('display_order')->orderBy('id')->lockForUpdate()->get();
+            $index = $ordered->search(fn (AssessmentComponent $item): bool => $item->is($component));
+            $targetIndex = $direction === 'up' ? $index - 1 : $index + 1;
+            if ($index === false || ! $ordered->has($targetIndex)) {
+                return;
+            }
+
+            $target = $ordered[$targetIndex];
+            $currentOrder = (int) $component->display_order;
+            $component->update(['display_order' => (int) $target->display_order]);
+            $target->update(['display_order' => $currentOrder]);
+            app(AuditRecorder::class)->record($actor, 'assessment_component_reordered', $component, [
+                'direction' => $direction,
+                'section_id' => $component->section_id,
+            ]);
+        });
     }
 
     public function addScheme(int $sectionId, string $name): GradingScheme

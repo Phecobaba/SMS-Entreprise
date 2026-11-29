@@ -3,7 +3,8 @@
     $oakNavigation = app(\App\Modules\Core\Services\AppNavigation::class);
     $oakNavItems = $oakNavigation->items(auth()->user());
     $oakProfile = app(\App\Modules\Core\Services\CurrentSchoolProfile::class)->landingPage();
-    $oakBrandMark = $oakProfile['logo_url'] ?? asset('images/brand/oakfield_mark_transparent.png');
+    $oakBrandFull = asset('images/brand/oakfield_logo_transparent_full.png');
+    $oakBrandMark = asset('images/brand/oakfield_mark_transparent.png');
     $oakStaffKind = $oakNavigation->staffKind(auth()->user());
     $oakPortalContext = $oakStaffKind ? null : app(\App\Modules\Portals\Services\PortalContext::class)->for(request());
     $oakIsStudent = ($oakPortalContext['kind'] ?? null) === 'student';
@@ -29,8 +30,8 @@
         <div class="oak-header-top">
             <button class="oak-menu-button" type="button" data-sidebar-open aria-controls="oak-sidebar" aria-expanded="false" aria-label="Open menu"><x-icon name="menu" /></button>
             <a class="oak-brand" href="{{ route('dashboard', $oakIsParent && $oakStudentQuery ? ['student' => $oakStudentQuery] : []) }}" wire:navigate>
-                <img class="oak-brand-mark" src="{{ $oakBrandMark }}" alt="">
-                <span class="oak-school-name oak-header-school-name">{{ $oakProfile['name'] ?? 'School' }}</span>
+                <img class="oak-brand-lockup" src="{{ $oakBrandFull }}" alt="Oakfield International School">
+                <img class="oak-brand-mark" src="{{ $oakBrandMark }}" alt="Oakfield International School">
             </a>
             <a class="oak-bell" href="{{ route('notifications.index', $oakIsParent && $oakStudentQuery ? ['student' => $oakStudentQuery] : []) }}" wire:navigate aria-label="Items waiting{{ $oakBellCount ? ', '.$oakBellCount : '' }}"><x-icon name="bell" />@if($oakBellCount)<b aria-hidden="true">{{ $oakBellCount > 99 ? '99+' : $oakBellCount }}</b>@endif</a>
         </div>
@@ -39,8 +40,7 @@
     @endpersist
     <aside class="oak-sidebar" id="oak-sidebar" aria-label="Main navigation">
         <div class="oak-sidebar-head"><a class="oak-brand oak-sidebar-brand" href="{{ route('dashboard', $oakIsParent && $oakStudentQuery ? ['student' => $oakStudentQuery] : []) }}" wire:navigate>
-                <img class="oak-brand-mark" src="{{ $oakBrandMark }}" alt="">
-                <span class="oak-school-name">{{ $oakProfile['name'] ?? 'School' }}</span>
+                <img class="oak-brand-lockup" src="{{ $oakBrandFull }}" alt="Oakfield International School">
             </a><button class="oak-sidebar-close" type="button" data-sidebar-close aria-label="Close menu"><x-icon name="x" /></button></div>
         <nav class="oak-sidebar-links">
             @foreach(collect($oakNavItems)->whereNull('group') as $item)

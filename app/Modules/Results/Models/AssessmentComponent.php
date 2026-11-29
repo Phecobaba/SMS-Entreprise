@@ -12,7 +12,7 @@ class AssessmentComponent extends Model
 {
     use BelongsToTenant;
 
-    protected $fillable = ['section_id', 'name', 'max_score'];
+    protected $fillable = ['section_id', 'name', 'max_score', 'display_order'];
 
     public function section(): BelongsTo
     {
@@ -21,7 +21,7 @@ class AssessmentComponent extends Model
 
     protected function casts(): array
     {
-        return ['max_score' => 'decimal:2'];
+        return ['max_score' => 'decimal:2', 'display_order' => 'integer'];
     }
 
     public function resultItems(): HasMany

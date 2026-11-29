@@ -39,7 +39,10 @@ class ResultTemplate extends Model
 
     public function components(): HasMany
     {
-        return $this->hasMany(ResultTemplateComponent::class)->orderBy('position');
+        return $this->hasMany(ResultTemplateComponent::class)
+            ->orderBy(AssessmentComponent::select('display_order')
+                ->whereColumn('assessment_components.id', 'result_template_components.assessment_component_id'))
+            ->orderBy('position');
     }
 
     public function level(): BelongsTo
