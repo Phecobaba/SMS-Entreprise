@@ -2,7 +2,6 @@
 
 namespace App\Modules\CBT\Services;
 
-use App\Modules\Academics\Models\AcademicLevel;
 use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Academics\Services\ResultAcademicCatalog;
 use App\Modules\Admissions\Models\Candidate;
@@ -111,12 +110,12 @@ class ExamWorkflow
                 'show_explanations' => (bool) ($data['show_explanations'] ?? false),
                 'requires_approval' => false,
             ]);
-            $this->syncLevels($exam, $entrance ? ($data['level_ids'] ?? []) : []);
+            $this->syncAdmissionClasses($exam, $entrance ? ($data['class_ids'] ?? []) : []);
 
             return $exam;
         });
 
-        return $exam->load('levels');
+        return $exam->load('admissionClasses');
     }
 
     public function updateExam(Exam $exam, array $data, User $actor): Exam
@@ -183,10 +182,10 @@ class ExamWorkflow
                 'show_explanations' => (bool) ($data['show_explanations'] ?? false),
                 'requires_approval' => false,
             ]);
-            $this->syncLevels($exam, $entrance ? ($data['level_ids'] ?? []) : []);
+            $this->syncAdmissionClasses($exam, $entrance ? ($data['class_ids'] ?? []) : []);
         });
 
-        return $exam->refresh()->load('levels');
+        return $exam->refresh()->load('admissionClasses');
     }
 
     public function addQuestion(Exam $exam, string $text, float $marks, ?string $explanation, array $options, int|array $correctIndex, User $actor, ?array $optionMarks = null): Question
@@ -542,8 +541,16 @@ class ExamWorkflow
                 if (! $sessionDate || $sessionDate !== now('Africa/Lagos')->toDateString()) {
                     return Exam::whereRaw('1 = 0')->paginate(20);
                 }
-                $query->where(function (Builder $scope) use ($candidate): void {
-                    $scope->whereDoesntHave('levels')->orWhereHas('levels', fn (Builder $levels) => $levels->whereKey($candidate->applied_level_id));
+                $classId = $application->class_id;
+                $levelId = $candidate->applied_level_id;
+                $query->where(function (Builder $scope) use ($classId, $levelId): void {
+                    $scope->where(fn (Builder $unlinked) => $unlinked
+                        ->whereDoesntHave('admissionClasses')->whereDoesntHave('levels'));
+                    if ($classId) {
+                        $scope->orWhereHas('admissionClasses', fn (Builder $classes) => $classes->whereKey($classId));
+                    }
+                    $scope->orWhere(fn (Builder $legacy) => $legacy->whereDoesntHave('admissionClasses')
+                        ->whereHas('levels', fn (Builder $levels) => $levels->whereKey($levelId)));
                 })->where(fn (Builder $window) => $window->whereNull('scheduled_at')->orWhere('scheduled_at', '<=', now()))
                     ->where(fn (Builder $window) => $window->whereNull('closes_at')->orWhere('closes_at', '>=', now()));
             }
@@ -624,20 +631,23 @@ class ExamWorkflow
         return ['student_id' => $student->id];
     }
 
-    private function syncLevels(Exam $exam, array $levelIds): void
+    private function syncAdmissionClasses(Exam $exam, array $classIds): void
     {
-        $ids = collect($levelIds)->map(fn ($id): int => (int) $id)->filter()->unique()->values();
-        if (AcademicLevel::whereIn('id', $ids)->count() !== $ids->count()) {
-            throw ValidationException::withMessages(['level_ids' => 'Choose Levels from this school.']);
+        $ids = collect($classIds)->map(fn ($id): int => (int) $id)->filter()->unique()->values();
+        if (SchoolClass::whereIn('id', $ids)->count() !== $ids->count()) {
+            throw ValidationException::withMessages(['class_ids' => 'Choose Classes from this school.']);
         }
         $schoolId = app(TenantContext::class)->id();
-        $exam->levels()->sync($ids->mapWithKeys(fn (int $id): array => [$id => ['school_id' => $schoolId]])->all());
+        $exam->admissionClasses()->sync($ids->mapWithKeys(fn (int $id): array => [$id => ['school_id' => $schoolId]])->all());
     }
 
     private function assertCandidateEntranceScope(Exam $exam, Candidate $candidate): void
     {
-        if ($exam->levels()->exists() && ! $exam->levels()->whereKey($candidate->applied_level_id)->exists()) {
-            abort(403);
+        $classId = $candidate->application?->class_id;
+        if ($exam->admissionClasses()->exists()) {
+            abort_unless($classId && $exam->admissionClasses()->whereKey($classId)->exists(), 403);
+        } elseif ($exam->levels()->exists()) {
+            abort_unless($exam->levels()->whereKey($candidate->applied_level_id)->exists(), 403);
         }
         $application = $candidate->application()->with('examSession')->first();
         if (! $application) {
@@ -653,6 +663,7 @@ class ExamWorkflow
     {
         $relations = [
             'subject',
+            'admissionClasses',
             'levels',
             'submissions' => fn ($query) => $query->where($identity)->orderByDesc('attempt_number'),
         ];

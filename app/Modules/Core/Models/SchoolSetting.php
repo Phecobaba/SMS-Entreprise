@@ -27,6 +27,7 @@ class SchoolSetting extends Model
         'registration_include_school', 'registration_include_section', 'registration_include_level',
         'registration_separator', 'registration_year_digits', 'registration_school_code',
         'registration_next_number',
+        'uses_registration_numbers', 'allow_access_without_payment',
         'whatsapp_number', 'opening_hours', 'admissions_key_dates', 'admissions_reopen_text',
         'privacy_contact_email', 'privacy_last_updated_at', 'non_admitted_retention_text',
     ];
@@ -47,6 +48,8 @@ class SchoolSetting extends Model
             'registration_include_section' => 'boolean',
             'registration_include_level' => 'boolean',
             'registration_move_policy_locked_at' => 'datetime',
+            'uses_registration_numbers' => 'boolean',
+            'allow_access_without_payment' => 'boolean',
             'privacy_last_updated_at' => 'date',
         ];
     }

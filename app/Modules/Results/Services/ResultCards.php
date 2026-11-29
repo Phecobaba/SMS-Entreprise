@@ -12,6 +12,7 @@ use App\Modules\Admissions\Services\StudentDirectory;
 use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Payments\Services\ResultPaymentAccess;
 use App\Modules\Results\Models\CommentRange;
 use App\Modules\Results\Models\Result;
@@ -20,12 +21,19 @@ use App\Modules\Results\Models\ResultCardCommentAudit;
 use App\Modules\Results\Models\ResultTemplate;
 use App\Modules\Results\Models\TermDefaultComment;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 class ResultCards
 {
+    public function recentForStudent(int $studentId): Collection
+    {
+        return ResultCard::where('student_id', $studentId)
+            ->latest('compiled_at')->limit(5)->get();
+    }
+
     public function authorizeView(ResultCard $card, User $actor): void
     {
         if (Gate::forUser($actor)->allows('manage_result_settings')
@@ -39,7 +47,7 @@ class ResultCards
         if (Gate::forUser($actor)->allows('add_class_teacher_comment', $card)) {
             return;
         }
-        throw new AuthorizationException('Only this arm’s form teacher may view its compiled report cards.');
+        throw new AuthorizationException('Only this arm’s Class manager may view its compiled report cards.');
     }
 
     public function compile(Result $result): ResultCard
@@ -105,6 +113,7 @@ class ResultCards
             ->where('status', 'Approved')->orderBy('subject_id')->get();
         $resolver = app(ResultTemplateResolver::class);
         $templates = $results->mapWithKeys(fn (Result $result): array => [$result->id => $resolver->storedFor($result)]);
+        $subjectTotals = $templates->map(fn (ResultTemplate $template): float => (float) $template->section->result_subject_total);
         $cardTemplate = $templates->first();
         $showSubjectRemarks = $templates->contains(fn (ResultTemplate $template): bool => (bool) $template->show_subject_remarks);
         $subjectRemarks = $results->mapWithKeys(function (Result $result) use ($resolver): array {
@@ -135,8 +144,10 @@ class ResultCards
             'results' => $results,
             'showSubjectRemarks' => $showSubjectRemarks,
             'subjectRemarks' => $subjectRemarks,
+            'subjectTotals' => $subjectTotals,
             'studentName' => app(StudentDirectory::class)->names([$card->student_id])[$card->student_id] ?? 'Student #'.$card->student_id,
-            'registrationNumber' => $student?->registration_number,
+            'registrationNumber' => app(SchoolFeatures::class)->usesRegistrationNumbers()
+                ? $student?->registration_number : null,
             'learnerTerm' => app(LearnerTerminology::class)->word($student),
             'learnersTerm' => app(LearnerTerminology::class)->word($student, true),
             'subjects' => $subjectLabels['subjects'],

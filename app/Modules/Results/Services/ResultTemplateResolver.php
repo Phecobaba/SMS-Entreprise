@@ -32,13 +32,13 @@ class ResultTemplateResolver
 
     public function stored(int $templateId): ResultTemplate
     {
-        return ResultTemplate::with('components.component')->findOrFail($templateId);
+        return ResultTemplate::with(['components.component', 'section'])->findOrFail($templateId);
     }
 
     public function storedFor(Result $result): ResultTemplate
     {
         if ($result->relationLoaded('template') && $result->template) {
-            return $result->template->loadMissing('components.component');
+            return $result->template->loadMissing(['components.component', 'section']);
         }
 
         return $this->stored($result->result_template_id);

@@ -8,6 +8,7 @@ use App\Modules\Admissions\Services\BillingRecipients;
 use App\Modules\Assignments\Services\ParentAccountDirectory;
 use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Services\ParentEmail;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Payments\Models\Expense;
 use App\Modules\Payments\Models\Invoice;
 use App\Modules\Payments\Models\ManualPaymentSubmission;
@@ -32,7 +33,6 @@ class PaymentController extends Controller
             'invoices' => Invoice::latest()->paginate(20, ['*'], 'invoices_page'),
             'payments' => Payment::with('invoice')->latest()->paginate(20, ['*'], 'payments_page'),
             'expenses' => Expense::latest()->paginate(20, ['*'], 'expenses_page'),
-            'paymentRule' => SchoolSetting::first()?->result_access_payment_rule ?? 'TermInvoicePaid',
             'onlinePaymentsAvailable' => $credentials->isConfigured(),
             'applicationPayments' => ApplicationPaymentAttempt::with('application')->latest()->paginate(20, ['*'], 'application_payments_page'),
         ]);
@@ -132,13 +132,15 @@ class PaymentController extends Controller
                     $needle = mb_strtolower($query);
                     $owner->whereHas('student.user', fn ($user) => $user
                         ->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"])
-                        ->orWhereRaw('LOWER(username) LIKE ?', ["%{$needle}%"]))
-                        ->orWhereHas('student', fn ($student) => $student
+                        ->orWhereRaw('LOWER(username) LIKE ?', ["%{$needle}%"]));
+                    if (app(SchoolFeatures::class)->usesRegistrationNumbers()) {
+                        $owner->orWhereHas('student', fn ($student) => $student
                             ->whereRaw('LOWER(registration_number) LIKE ?', ["%{$needle}%"])
                             ->orWhereHas('registrationHistory', fn ($history) => $history
                                 ->whereRaw('LOWER(new_number) LIKE ?', ["%{$needle}%"])
-                                ->orWhereRaw('LOWER(old_number) LIKE ?', ["%{$needle}%"])))
-                        ->orWhereHas('candidate', fn ($candidate) => $candidate->where('name', 'like', "%{$query}%"));
+                                ->orWhereRaw('LOWER(old_number) LIKE ?', ["%{$needle}%"])));
+                    }
+                    $owner->orWhereHas('candidate', fn ($candidate) => $candidate->where('name', 'like', "%{$query}%"));
                 });
             })->latest('id')->paginate(20)->withQueryString();
 
@@ -274,14 +276,6 @@ class PaymentController extends Controller
         Expense::create($data + ['created_by' => $request->user()->id]);
 
         return redirect()->route('payments.index')->with('status', 'Expense recorded.');
-    }
-
-    public function rule(Request $request): RedirectResponse
-    {
-        $data = $request->validate(['result_access_payment_rule' => ['required', Rule::in(['None', 'TermInvoicePaid'])]]);
-        SchoolSetting::firstOrCreate([])->update($data);
-
-        return redirect()->route('payments.index')->with('status', 'Result access payment rule updated.');
     }
 
     private function nairaToKobo(string $amount): int

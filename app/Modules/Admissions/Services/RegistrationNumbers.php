@@ -12,6 +12,7 @@ use App\Modules\Admissions\Models\StudentRegistrationNumberHistory;
 use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\TenantContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +26,10 @@ class RegistrationNumbers
 
     public const KEEP_WHOLE_NUMBER = 'keep_whole_number';
 
-    public function __construct(private readonly RegistrationNumberBuilder $builder) {}
+    public function __construct(
+        private readonly RegistrationNumberBuilder $builder,
+        private readonly SchoolFeatures $features,
+    ) {}
 
     public function settings(): SchoolSetting
     {
@@ -49,6 +53,9 @@ class RegistrationNumbers
 
     public function preview(int $armId): string
     {
+        if (! $this->features->usesRegistrationNumbers()) {
+            return '';
+        }
         $arm = ClassArm::with('schoolClass.level.section')->findOrFail($armId);
         $settings = $this->settings();
         $prefix = $this->builder->prefixForArm($arm, $settings);
@@ -61,6 +68,9 @@ class RegistrationNumbers
 
     public function assignAutomatic(Student $student, User $actor): Student
     {
+        if (! $this->features->usesRegistrationNumbers()) {
+            return $student;
+        }
         for ($attempt = 0; $attempt < 3; $attempt++) {
             try {
                 return DB::transaction(function () use ($student, $actor): Student {
@@ -105,6 +115,7 @@ class RegistrationNumbers
 
     public function change(Student $student, string $number, User $actor): Student
     {
+        abort_unless($this->features->usesRegistrationNumbers(), 404);
         $this->authorizeChange($student, $actor);
         $number = $this->normalizeNumber($number);
 
@@ -252,6 +263,11 @@ class RegistrationNumbers
             'issued_year' => null, 'section_code' => null, 'level_code' => null,
             'changed' => false, 'adjusted' => false, 'reason' => 'movement_policy_kept_number',
         ];
+        if (! $this->features->usesRegistrationNumbers()) {
+            $unchanged['reason'] = 'registration_numbers_disabled';
+
+            return $unchanged;
+        }
         if (! $old) {
             return $unchanged;
         }
@@ -307,6 +323,13 @@ class RegistrationNumbers
      */
     public function planInitial(ClassArm $destination, array &$state = [], bool $reserveCounter = false): array
     {
+        if (! $this->features->usesRegistrationNumbers()) {
+            return [
+                'old_number' => null, 'new_number' => null, 'sequence_value' => null,
+                'issued_year' => null, 'section_code' => null, 'level_code' => null,
+                'changed' => false, 'adjusted' => false, 'reason' => 'registration_numbers_disabled',
+            ];
+        }
         $settings = $this->settings();
         $prefix = $this->builder->prefixForArm($destination, $settings);
         $key = $this->sequenceKey($prefix, $settings->registration_move_policy);
@@ -340,6 +363,9 @@ class RegistrationNumbers
     /** @param array<string,mixed> $plan */
     public function applyInitialPlan(Student $student, array $plan, User $actor): Student
     {
+        if (! ($plan['changed'] ?? false)) {
+            return $student;
+        }
         if ($student->registration_number) {
             return $student;
         }

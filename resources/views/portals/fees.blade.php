@@ -23,7 +23,7 @@
     }
 @endphp
 <div class="oak-section-head"><div><h1>{{ $fees['read_only'] ? 'Receipts' : 'Fees' }}</h1><p class="oak-subpage-note">{{ $fees['read_only'] ? 'Read-only payment history' : (($context['kind'] === 'parent' ? $context['selected']['name']."'s invoices" : 'Your invoices').' and payment status') }}</p></div></div>
-@if($context['selected']['registration_number'] ?? null)<p><strong>Registration number:</strong> {{ $context['selected']['registration_number'] }}</p>@endif
+@if(app(\App\Modules\Core\Services\SchoolFeatures::class)->usesRegistrationNumbers() && ($context['selected']['registration_number'] ?? null))<p><strong>Registration number:</strong> {{ $context['selected']['registration_number'] }}</p>@endif
 @if(session('status'))<div class="oak-notice oak-notice-success" role="status">{{ session('status') }}</div>@endif
 @if($errors->any())<div class="oak-notice oak-notice-danger" role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 @if($fees['read_only'])<div class="oak-notice oak-notice-info"><x-icon name="lock" /><div><strong>Read-only access</strong><p>Only past paid receipts are available for this student.</p></div></div>@endif

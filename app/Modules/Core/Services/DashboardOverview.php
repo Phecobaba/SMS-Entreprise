@@ -55,7 +55,11 @@ class DashboardOverview
                 };
             }
 
-            return ['kind' => 'staff_composed', 'blocks' => $blocks];
+            $defaultBlock = isset($blocks['teaching']) && $blocks['teaching']['assigned_pairs']->isNotEmpty()
+                ? 'teaching'
+                : (isset($blocks['head']) ? 'head' : 'admin');
+
+            return ['kind' => 'staff_composed', 'blocks' => $blocks, 'default_block' => $defaultBlock];
         }
         if ($kind === 'head' && ! $section) {
             return ['kind' => 'head_locked'];

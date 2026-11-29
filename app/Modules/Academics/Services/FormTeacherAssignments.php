@@ -47,7 +47,7 @@ class FormTeacherAssignments
         if (Gate::forUser($actor)->allows('manage_attendance')) {
             app(SectionAccess::class)->assertClassArm($actor, $arm->id);
         } else {
-            throw ValidationException::withMessages(['class_arm_id' => 'You are not this class arm’s form teacher.']);
+            throw ValidationException::withMessages(['class_arm_id' => 'You are not this class arm’s Class manager.']);
         }
     }
 

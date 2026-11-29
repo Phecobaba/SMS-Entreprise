@@ -81,6 +81,7 @@ class ClassOrderingService
                 'department_id' => $data['department_id'] ?? null,
                 'name' => $name,
                 'position' => null,
+                'admission_open' => preg_replace('/[^A-Z0-9]/', '', strtoupper($name)) !== 'SS3',
             ]);
 
             $boundaryChoice = null;

@@ -19,6 +19,7 @@ class ApplicationExamSessionMail extends Mailable
         public readonly string $sessionTime,
         public readonly string $venue,
         public readonly string $statusUrl,
+        public readonly ?string $classLabel = null,
     ) {}
 
     public function envelope(): Envelope

@@ -1,7 +1,7 @@
 @php($credentialSlips = collect($credentialSlips ?? []))
 <section class="credential-sheet" id="credential-panel" data-credential-sheet>
     @foreach($credentialSlips->chunk(8) as $page)
-        <div class="credential-page">
+        <div class="credential-page credential-page-count-{{ $page->count() }}">
             @foreach($page as $slip)
                 <article class="credential-slip" data-credential-slip>
                     <header>
@@ -12,7 +12,7 @@
                         <div><dt>{{ $slip['type'] === 'student' ? ($slip['learner_term'] ?? 'Student').' name' : 'Name' }}</dt><dd>{{ $slip['name'] }}</dd></div>
                         @if($slip['type'] === 'student')
                             <div><dt>Class and arm</dt><dd>{{ $slip['class'] }} {{ $slip['arm'] }}</dd></div>
-                            @if($slip['registration_number'])<div><dt>Registration number</dt><dd>{{ $slip['registration_number'] }}</dd></div>@endif
+                            @if(app(\App\Modules\Core\Services\SchoolFeatures::class)->usesRegistrationNumbers() && $slip['registration_number'])<div><dt>Registration number</dt><dd>{{ $slip['registration_number'] }}</dd></div>@endif
                         @elseif($slip['type'] === 'parent')
                             <div><dt>{{ Str::plural('Child', count($slip['children'])) }}</dt><dd>{{ implode(', ', $slip['children']) }}</dd></div>
                         @elseif(filled($slip['role'] ?? null))

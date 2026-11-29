@@ -17,8 +17,13 @@
   proprietor_comment_title (default `Proprietor's comment`); Paystack public key,
   encrypted secret key, separately stored secret last four, derived mode,
   changed_by (nullable same-school User) and changed_at. The secret is hidden
-  from model serialization and encrypted with the application key. Registration
-  settings are include-School/Section/Level/Year flags, separator (hyphen,
+  from model serialization and encrypted with the application key. The
+  `uses_registration_numbers` boolean defaults false; it suppresses allocation,
+  lookup and presentation without changing stored numbers.
+  The `allow_access_without_payment` boolean defaults false. When enabled by
+  an Admin it centrally bypasses only Student/Parent Result and Attendance fee
+  gates; invoices, balances, receipts and staff money workflows are unchanged.
+  Registration settings are include-School/Section/Level/Year flags, separator (hyphen,
   slash, dot or none), school code, minimum zero-padding length (3–6; a larger
   sequence value grows and is never truncated), 2- or 4-digit calendar-year
   style, the next-number floor, locked movement policy and its lock time.
@@ -80,7 +85,7 @@
     `manage_section_result_settings`, `manage_promotions`, the Section-scoped
     `change_registration_numbers`, `view_section_staff` and
     `record_section_discipline`, Section-scoped read-only `view_parents` and
-    Section-scoped `manage_exam_sessions` permissions.
+    `view_students`, and Section-scoped `manage_exam_sessions` permissions.
   - Teacher: `view_dashboard`, `enter_results`, `mark_attendance`,
     `mark_assignments` and `upload_enotes`.
   - Bursar: `view_dashboard`, `manage_payments`, `manage_fee_schedule`,
@@ -115,6 +120,8 @@
   School), head_title (e.g. Head Teacher, Principal), `learner_term`
   (`Pupil` or `Student`, default `Student`), classes_arranged_by
   (nullable User), classes_arranged_at (nullable timestamp),
+  result_entry_mode (`subject_teachers` by default, or `class_managers`;
+  controls the Section's current Result-entry and review unit),
   legacy registration_prefix and registration_code (nullable 1–6 upper-case
   letters/numbers used by the composable pupil-number format); tenant-owned and name
   unique within a school. Head assignment scopes what a user may see; it
@@ -157,14 +164,18 @@
   range; there is no current flag. Term ranges may overlap and need only end
   after they start. A current Session or Term cannot be deleted.
 - **classes** — id, school_id, academic_level_id, department_id (nullable),
-  name, position (nullable until the Section's first arrangement); the database
+  name, position (nullable until the Section's first arrangement),
+  admission_open (boolean, default true; SS3 defaults false); the database
   retains its same-Level unique key, while every application create/rename path
   additionally enforces a trimmed, case-insensitive school-wide name. Position
   is one school-wide, system-maintained
   sequence: parallel Department Classes on the same step share it, and nobody
   types or sees it. Department is a Class tag, never an Arm.
 - **class_arms** — id, school_id, class_id, name (e.g. "A", "B"),
-  form_teacher_user_id (nullable; current form teacher); name unique
+  is_whole_class (boolean; an internal, never-presented group used only when a
+  Class has no visible Arms), form_teacher_user_id (nullable; current Class
+  manager; the legacy column name
+  is retained); name unique
   within a class. A form-teacher candidate is an active User who holds
   a staff role and belongs to the arm's Section by the shared teacher-
   Section rule. A Head sees only their Section's active staff candidates; Admin
@@ -172,10 +183,13 @@
   `manage_attendance` assign within their Section scope; assigning a replacement overwrites this current pointer and
   writes the previous/new User IDs to `audit_logs`. Historical attendance
   still records `marked_by`.
-- **subjects** — id, school_id, section_id, name; every Subject belongs to
+- **subjects** — id, school_id, section_id, name, nullable group_label,
+  display_order (unsigned integer, default 0); every Subject belongs to
   exactly one same-school Section and its name is unique within that Section.
   The Section is chosen on creation and immutable afterward; a Subject assigned
-  to the wrong Section is deleted and recreated.
+  to the wrong Section is deleted and recreated. Group and display order affect
+  entry screens and Excel class sheets only; they never add marks or print as
+  Result rows.
   Existing data is prepared between the two schema migrations with
   `oakfield:migrate-subject-sections`: one-Section Subjects are assigned there,
   cross-Section Subjects are split and class-linked references are repointed,
@@ -203,7 +217,8 @@ cross-school links invalid at the database layer as well as in Eloquent.
 
 ## Admissions / Candidates
 - **applications** — id, school_id, public_reference, child names/date of birth/
-  gender, applied_level_id, previous_school, guardian contact/address,
+  gender, applied_level_id (retained for legacy records), class_id (nullable;
+  the public Class applied for), previous_school, guardian contact/address,
   normalized username plus nullable `active_username_key`, status (Awaiting
   payment/Registered/Expired), fee_amount_kobo, currency (NGN), hashed opaque
   browser token, consent timestamp/version, expiry/registration/check/email
@@ -261,7 +276,8 @@ cross-school links invalid at the database layer as well as in Eloquent.
   (nullable — links back to admission record), status (`Active`,
   `Awaiting admission`, `Graduated`; existing/default `Active`),
   awaiting_from_class_arm_id (nullable same-school source Arm),
-  awaiting_admission_at (nullable), admission_date. `class_arm_id` remains the
+  awaiting_admission_at (nullable), admission_date, date_of_birth (nullable;
+  captured by the Add student form). `class_arm_id` remains the
   last/current placement so historical Results, report cards, Attendance and
   invoices remain linked. Operational rosters and counts opt in to the
   explicit `active()` scope; portal ownership and history lookups do not use a
@@ -281,27 +297,29 @@ cross-school links invalid at the database layer as well as in Eloquent.
   later movement-policy decisions), changed_by, changed_at. `new_number` is
   unique per school, permanently
   reserving every issued number. Each change also writes `audit_logs`.
-  Record payment searches the tenant-scoped current number and both historical
-  number columns case-insensitively. The current number is displayed on report
-  cards, receipts, invoice details and the one-time Student sign-in slip; a
-  missing number renders no placeholder.
+  When the school switch is on, Record payment searches the tenant-scoped
+  current number and both historical number columns case-insensitively and the
+  current number is displayed on identity/financial documents. When off,
+  allocation, number lookup and presentation are suppressed; stored values are
+  retained and a missing number always renders blank.
   Section codes are unique school-wide when used; Level codes are unique within
   a Section when the Section part is present, otherwise school-wide. Selected
   parts require every corresponding code. The full current number and every
   historical number remain school-wide unique even if two compositions could
   otherwise produce the same text.
 - **student_imports** — id, school_id, owner_id, status, original_name,
-  stored_path (nullable private CSV path), file_hash (SHA-256), row_count,
+  stored_path (nullable private `.xlsx` path), file_hash (SHA-256), row_count,
   ready_count, skipped_count, error_count, report (JSON without passwords),
   confirmed_at (nullable), expires_at and timestamps. Import records are
   tenant-owned and owner-scoped. A confirmed SHA-256 blocks that same file in
   the same school; unconfirmed/failed files and other schools do not. Possible
   same-normalized-name/class matches are retained as report warnings and need
-  a server-checked acknowledgement before Confirm. Checked CSV files are
+  a server-checked acknowledgement before Confirm. Checked Excel files are
   deleted after confirm or after 24 hours by the hourly
   `oakfield:cleanup-student-imports` schedule; reports remain, but one-time
-  credentials exist only in the first confirmation response. The fixed CSV
-  columns are `full_name`, `class`, `arm`, `registration_number`, `username`,
+  credentials exist only in the first confirmation response. The Excel
+  columns are `full_name`, `class`, `arm`, optional `registration_number` only
+  while registration numbers are enabled, `username`,
   `email`, `parent_name`, `parent_username`, `parent_email`. Class resolves by
   its ordinary staff-facing name when unique, or by the displayed
   Section/Level/Class path when names repeat; Arm resolves separately and may
@@ -370,9 +388,13 @@ cross-school links invalid at the database layer as well as in Eloquent.
   conversion action; Draft component scores are replaced while Submitted or
   Approved Results and pupils without submitted attempts are skipped. Entrance
   exams update Admissions outcome only on release.
-- **exam_level** — school_id, exam_id, level_id; additive many-to-many scope
+- **exam_level** — school_id, exam_id, level_id; retained as the legacy
+  Entrance-exam scope. The class-admission migration copies each link to every
+  Class in that Level.
+- **exam_class** — school_id, exam_id, class_id; many-to-many admission scope
   for Entrance exams. A linked Entrance exam is available only to candidates
-  applying to one of its Levels. No rows means the legacy school-wide scope.
+  applying to one of its Classes. No class or legacy Level rows means the
+  school-wide scope.
 - **questions** — id, school_id, exam_id, text, marks, explanation
   (nullable), position
 - **question_options** — id, school_id, question_id, text, is_correct;
@@ -405,7 +427,7 @@ questions accept one answer; multi-correct questions accept up to that many
 selections. Scoring sums selected correct-option marks without subtracting for
 wrong selections.
 
-Bulk Question CSV uses `Question`, `Option A` through `Option F`, and
+Bulk Question Excel files use `Question`, `Option A` through `Option F`, and
 `Correct Answer`. A lone letter uses `exams.default_question_marks`; a lone
 `LETTER=mark` overrides it; multiple correct letters require an explicit
 whole-number mark for each. The two earlier 13-column layouts (`Marks for A`
@@ -437,6 +459,14 @@ earlier Submitted score continues to count while a granted attempt is still in
 progress. Per-question review remains tied to the exact attempt id.
 
 ## Result Management
+- **sections.result_entry_mode** — `subject_teachers` (default) or
+  `class_managers`. Admin changes any Section and a Head changes only an
+  assigned Section. The audited setting locks once the current Term has any
+  Result in that Section; Result status remains on each pupil/Subject row.
+- **sections.result_subject_total** — decimal Subject total for that Section,
+  default 100 and back-filled from the current template component total where
+  one exists. Every template component set must add up to it. It locks once a
+  Result uses a template in the Section. Stored Result scores are not rewritten.
 - **assessment_components** — id, school_id, section_id, name (CA1, CA2,
   Assignment, Exam), max_score — defines **how a total is built**. The
   `(school_id, section_id)` same-school foreign key is indexed and the name is
@@ -492,14 +522,18 @@ progress. Per-question review remains tied to the exact attempt id.
   the template. Its Grade scale and every component must belong to the same
   Section. Every Result retains its stored `result_template_id`; retirement or
   a newer/more-specific template never changes existing Results or report
-  cards.
+  cards. A template may be selected only when its Grade scale is complete and
+  its component maxima add up to its Section's Subject total.
 - **result_template_components** — id, school_id, result_template_id,
   assessment_component_id, position (the ordered component set)
 - **results** — id, school_id, student_id, class_arm_id, subject_id, term_id,
   result_template_id (snapshots class/template for this term), status
   (Draft, Submitted, Approved, Rejected), submitted_by, approved_by,
   rejection_reason, total_score, percentage, grade, remark, locked_at;
-  Approved is the locked state. A Head cannot approve or reject a Result whose
+  percentage is always `total_score / sections.result_subject_total × 100`
+  through the shared Result percentage service. Grade lookup, averages,
+  positions and automatic remarks use that percentage. Approved is the locked
+  state. A Head cannot approve or reject a Result whose
   `submitted_by` is their own User id; an Admin may approve their own submission
   and the generic audit metadata records `own_submission: true`.
 - **result_items** — id, school_id, result_id, assessment_component_id,
@@ -690,15 +724,17 @@ plus the `result_cards` comment/metadata row, and rendered as a PDF:
 - **expenses** — id, school_id, date, category, amount_kobo (unsigned bigint
   integer kobo), vendor,
   receipt_file_path (nullable, private), approved_by (nullable), created_by
-- **school_settings.result_access_payment_rule** — None or
-  TermInvoicePaid, default TermInvoicePaid; checked by a server-side
-  Payments service on every future Student/Parent result/attendance fetch.
+- **school_settings.result_access_payment_rule** — legacy payment-access rule,
+  retained for schema compatibility. The Admin-only
+  `allow_access_without_payment` switch is the single active bypass used by
+  the server-side Student/Parent Result and Attendance checks.
 - **school_settings.one_step_payment_approval** — boolean, default false. Only
   a user with `approve_payments` may change it. When true, a newly recorded
   manual payment is approved and receipted immediately; existing waiting rows
   are unchanged.
 - **Paystack gateway settings** — `manage_payment_gateway` is granted only to
-  School Admin by default. Saved per-school keys take priority over environment
+  School Admin by default, and every gateway settings route requires it; a
+  Bursar cannot open even a read-only/locked gateway page. Saved per-school keys take priority over environment
   fallbacks. The public/secret prefixes derive Test or Live mode and must match;
   the secret is write-only. Initialization, verification, availability checks
   and webhook HMAC verification all use the same saved-first resolver.
@@ -713,6 +749,10 @@ plus the `result_cards` comment/metadata row, and rendered as a PDF:
   Failed), created_at —
   structured now so Phase 2 channels (SMS/WhatsApp) can plug in without a
   schema change
+- The Bursar workspace exposes only notifications whose same-site URL belongs
+  to Payments or Fees. This applies consistently to the bell count, ticker,
+  inbox and mark-read actions; an academic notification row cannot become a
+  Bursar-facing route into an academic module.
 
 ## Relationship Notes — Resolved
 

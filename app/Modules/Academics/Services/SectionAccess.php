@@ -80,10 +80,13 @@ class SectionAccess
     {
         $ids = $this->allowedIds($actor, $requestedSectionId);
 
-        return $ids === null ? $query : $query->whereHas(
-            'appliedLevel',
-            fn (Builder $level) => $level->whereIn('section_id', $ids),
-        );
+        return $ids === null ? $query : $query->where(function (Builder $scope) use ($ids): void {
+            $scope->whereHas('application.appliedClass.level', fn (Builder $level) => $level->whereIn('section_id', $ids))
+                ->orWhere(function (Builder $legacy) use ($ids): void {
+                    $legacy->whereDoesntHave('application.appliedClass')
+                        ->whereHas('appliedLevel', fn (Builder $level) => $level->whereIn('section_id', $ids));
+                });
+        });
     }
 
     public function visibleArmIds(User $actor, ?int $requestedSectionId = null): ?array

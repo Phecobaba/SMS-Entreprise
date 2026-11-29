@@ -3,6 +3,8 @@
 namespace App\Modules\StaffHR\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Academics\Models\Section;
+use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
 use App\Modules\Core\Services\SchoolUserDirectory;
@@ -32,9 +34,43 @@ class StaffController extends Controller
             $selected = $users->option($account);
         }
 
+        $roles = Role::orderBy('name')->limit(100)->get(['id', 'name']);
+        $sections = Section::orderBy('name')->limit(100)->get(['id', 'name']);
+        $status = in_array($request->query('status'), ['active', 'exited', 'disabled'], true)
+            ? $request->query('status')
+            : 'active';
+        $roleId = $roles->contains('id', $request->integer('role')) ? $request->integer('role') : null;
+        $sectionId = $sections->contains('id', $request->integer('section')) ? $request->integer('section') : null;
+        $search = mb_substr(trim((string) $request->query('q')), 0, 100);
+
+        $filtered = Staff::query()
+            ->when($search !== '', fn ($query) => $query->whereHas('user', fn ($users) => $users->where('name', 'like', '%'.$search.'%')))
+            ->when($roleId, fn ($query) => $query->whereHas('user.roles', fn ($roles) => $roles->where('roles.id', $roleId)))
+            ->when($sectionId, fn ($query) => $query->whereHas('user.sections', fn ($sections) => $sections->where('sections.id', $sectionId)));
+
+        $statusCounts = [
+            'active' => (clone $filtered)->where('staff.status', 'Active')->whereHas('user', fn ($users) => $users->where('status', User::STATUS_ACTIVE))->count(),
+            'exited' => (clone $filtered)->where('staff.status', '!=', 'Active')->count(),
+            'disabled' => (clone $filtered)->where('staff.status', 'Active')->whereHas('user', fn ($users) => $users->where('status', User::STATUS_DISABLED))->count(),
+        ];
+
+        $staff = $filtered
+            ->when($status === 'active', fn ($query) => $query->where('staff.status', 'Active')->whereHas('user', fn ($users) => $users->where('status', User::STATUS_ACTIVE)))
+            ->when($status === 'exited', fn ($query) => $query->where('staff.status', '!=', 'Active'))
+            ->when($status === 'disabled', fn ($query) => $query->where('staff.status', 'Active')->whereHas('user', fn ($users) => $users->where('status', User::STATUS_DISABLED)))
+            ->with(['user.roles', 'user.sections', 'user.headSections'])
+            ->latest('staff.id')
+            ->paginate(20)
+            ->withQueryString();
+
         return view('staff.index', [
-            'staff' => Staff::with('user')->latest()->paginate(20),
+            'staff' => $staff,
             'selectedUser' => $selected,
+            'roles' => $roles,
+            'sections' => $sections,
+            'status' => $status,
+            'statusCounts' => $statusCounts,
+            'filters' => ['q' => $search, 'role' => $roleId, 'section' => $sectionId],
         ]);
     }
 
@@ -62,7 +98,7 @@ class StaffController extends Controller
 
     public function show(int $staff): View
     {
-        return view('staff.show', ['staff' => Staff::with('user')->findOrFail($staff),
+        return view('staff.show', ['staff' => Staff::with(['user.roles', 'user.sections', 'user.headSections'])->findOrFail($staff),
             'documents' => StaffDocument::where('staff_id', $staff)->latest()->paginate(20),
             'exit' => StaffExitRecord::where('staff_id', $staff)->first(),
         ]);

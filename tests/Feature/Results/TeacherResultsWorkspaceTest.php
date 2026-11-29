@@ -16,7 +16,10 @@ use App\Modules\Core\Models\AuditLog;
 use App\Modules\Core\Models\Permission;
 use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\School;
+use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\SchoolExcel;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\TenantContext;
 use App\Modules\Results\Models\Result;
 use App\Modules\Results\Models\ResultCard;
@@ -26,6 +29,10 @@ use App\Modules\Results\Services\ResultAttention;
 use App\Modules\Results\Services\ResultConfiguration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
 
 class TeacherResultsWorkspaceTest extends TestCase
@@ -58,8 +65,6 @@ class TeacherResultsWorkspaceTest extends TestCase
         $this->post(route('results.teacher.draft', [$f['classOne'], $f['english'], $f['studentA']]), [
             'scores' => [$f['component']->id => 70],
         ])->assertForbidden();
-        $csv = UploadedFile::fake()->createWithContent('legacy.csv', "student_id,subject_id,term_id,component_id,score\n1,1,1,1,50\n");
-        $this->post(route('results.imports.store'), ['file' => $csv])->assertForbidden();
     }
 
     public function test_form_teacher_can_open_only_their_exact_arms_approved_cards(): void
@@ -120,6 +125,7 @@ class TeacherResultsWorkspaceTest extends TestCase
             'assessment_component_id' => $second->id,
             'position' => 2,
         ]);
+        $f['section']->update(['result_subject_total' => 120]);
         $route = [$f['classOne']->id, $f['math']->id, $f['studentA']->id];
 
         $this->actingAs($f['teacher'])->post(route('results.teacher.submit', $route), [
@@ -169,7 +175,6 @@ class TeacherResultsWorkspaceTest extends TestCase
                 'student_id' => $f['studentA']->id, 'subject_id' => $f['math']->id,
                 'term_id' => $f['term']->id, 'scores' => [$f['component']->id => 75],
             ])->assertForbidden();
-            $this->post(route('results.imports.store'))->assertForbidden();
         }
 
         $this->actingAs($f['teacher'])->post(route('results.teacher.submit', $route), [
@@ -270,23 +275,37 @@ class TeacherResultsWorkspaceTest extends TestCase
         $this->assertTrue((bool) AuditLog::where('action', 'result_approved')->where('subject_id', $adminResult->id)->firstOrFail()->metadata['own_submission']);
     }
 
-    public function test_pair_page_exposes_the_csv_template_preview_apply_and_cancel_actions(): void
+    public function test_pair_page_exposes_the_excel_template_preview_apply_and_cancel_actions(): void
     {
         $f = $this->fixture();
 
         $this->actingAs($f['teacher'])->get(route('results.teacher.pair', [$f['classOne'], $f['math']]))
             ->assertOk()
-            ->assertSee('Download template')
+            ->assertSee('Download Subject sheet')
             ->assertSee('Upload and preview');
 
-        $download = $this->get(route('results.teacher.csv.template', [$f['classOne'], $f['math']]))->getContent();
-        $response = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $this->scoreCsv($download, [
+        $download = $this->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
+        $response = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $this->scoreWorkbook($download, [
                 ['SEC-0001', 'Pupil Alpha', '70'],
             ])),
         ]);
 
         $response->assertOk()->assertSee('Apply scores')->assertSee('Cancel');
+    }
+
+    public function test_score_excel_uses_username_and_hides_registration_numbers_when_disabled(): void
+    {
+        $f = $this->fixture();
+        SchoolSetting::firstOrFail()->update(['uses_registration_numbers' => false]);
+        app(SchoolFeatures::class)->refresh();
+        $username = $f['studentA']->user->username;
+
+        $this->actingAs($f['teacher'])->get(route('results.teacher.pair', [$f['classOne'], $f['math']]))
+            ->assertOk()->assertDontSee('Registration number')->assertSee($username);
+        $xlsx = $this->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
+        $this->assertStringNotContainsString('registration_number', $xlsx);
+        $this->assertStringNotContainsString('SEC-0001', $xlsx);
     }
 
     public function test_score_writes_are_refused_with_a_visible_reason_when_there_is_no_current_term(): void
@@ -311,75 +330,72 @@ class TeacherResultsWorkspaceTest extends TestCase
         $this->assertDatabaseCount('results', 0);
     }
 
-    public function test_pair_csv_is_assignment_scoped_and_stage_is_bound_to_owner_pair_term_and_one_use(): void
+    public function test_pair_excel_is_assignment_scoped_and_stage_is_bound_to_owner_pair_term_and_one_use(): void
     {
         $f = $this->fixture();
-        $templateRoute = route('results.teacher.csv.template', [$f['classOne'], $f['math']]);
+        $templateRoute = route('results.teacher.excel.template', [$f['classOne'], $f['math']]);
         $download = $this->actingAs($f['teacher'])->get($templateRoute)->assertOk();
-        $this->assertStringStartsWith("\xEF\xBB\xBF# Scores for Mathematics · JS 1 · First term 2026/2027", $download->getContent());
+        $this->assertSame('Pupil', $this->workbookValue($download->getContent(), 'Scores', 'A1'));
 
         $this->actingAs($f['otherTeacher'])->get($templateRoute)->assertForbidden();
-        $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $download->getContent()),
+        $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $download->getContent()),
         ])->assertForbidden();
+        app(TenantContext::class)->set($f['school']->id);
+        $bursar = User::create(['name' => 'Bursar', 'email' => 'bursar-results@example.test', 'password' => 'long-password-here', 'status' => 'active']);
+        $bursar->roles()->attach(Role::create(['name' => 'Bursar']));
+        $this->actingAs($bursar)->get($templateRoute)->assertForbidden();
+        app(TenantContext::class)->set($f['school']->id);
 
-        $csv = $this->scoreCsv($download->getContent(), [
+        $workbook = $this->scoreWorkbook($download->getContent(), [
             ['SEC-0001', 'Changed name', '71'],
         ]);
-        $preview = $this->actingAs($f['teacher'])->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $csv),
+        $preview = $this->actingAs($f['teacher'])->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $workbook),
         ])->assertOk()->viewData('uploadPreview');
 
-        $this->actingAs($f['otherTeacher'])->post(route('results.teacher.csv.apply', [$f['classOne'], $f['math']]), [
+        $this->actingAs($f['otherTeacher'])->post(route('results.teacher.excel.apply', [$f['classOne'], $f['math']]), [
             'upload_token' => $preview['token'],
         ])->assertForbidden();
-        $this->actingAs($f['teacher'])->post(route('results.teacher.csv.apply', [$f['classTwo'], $f['science']]), [
+        $this->actingAs($f['teacher'])->post(route('results.teacher.excel.apply', [$f['classTwo'], $f['science']]), [
             'upload_token' => $preview['token'],
         ])->assertForbidden();
-        $this->post(route('results.teacher.csv.apply', [$f['classOne'], $f['math']]), [
+        $this->post(route('results.teacher.excel.apply', [$f['classOne'], $f['math']]), [
             'upload_token' => $preview['token'],
         ])->assertRedirect();
-        $this->post(route('results.teacher.csv.apply', [$f['classOne'], $f['math']]), [
+        $this->post(route('results.teacher.excel.apply', [$f['classOne'], $f['math']]), [
             'upload_token' => $preview['token'],
         ])->assertForbidden();
         $this->assertDatabaseHas('results', ['student_id' => $f['studentA']->id, 'status' => 'Draft']);
 
         app(TenantContext::class)->set($f['school']->id);
         $second = AcademicTerm::create(['session_id' => $f['session']->id, 'name' => 'Second term', 'start_date' => today('Africa/Lagos')->addDay(), 'end_date' => today('Africa/Lagos')->addMonths(2)]);
-        $preview = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $csv),
+        $preview = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $workbook),
         ])->assertOk()->viewData('uploadPreview');
         app(TenantContext::class)->set($f['school']->id);
         $f['term']->update(['end_date' => today('Africa/Lagos')->subDay()]);
         $second->update(['start_date' => today('Africa/Lagos')]);
-        $this->post(route('results.teacher.csv.apply', [$f['classOne'], $f['math']]), [
+        $this->post(route('results.teacher.excel.apply', [$f['classOne'], $f['math']]), [
             'upload_token' => $preview['token'],
-        ])->assertForbidden();
+        ])->assertSessionHasErrors('file');
     }
 
-    public function test_pair_csv_validation_refuses_bad_rows_and_locked_results_without_partial_saves(): void
+    public function test_pair_excel_validation_refuses_bad_cells_and_skips_locked_results_without_partial_saves(): void
     {
         $f = $this->fixture();
-        $inactive = $this->student('Inactive Pupil', 'inactive@example.test', 'SEC-0004', $f['armA']);
-        $inactive->update(['status' => Student::STATUS_GRADUATED]);
-        $download = $this->actingAs($f['teacher'])->get(route('results.teacher.csv.template', [$f['classOne'], $f['math']]))->getContent();
-        $cases = [
-            [['UNKNOWN', 'Unknown', '40']],
-            [['SEC-0001', 'Alpha', '40'], ['SEC-0001', 'Again', '50']],
-            [['SEC-0003', 'Other class', '40']],
-            [['SEC-0004', 'Inactive', '40']],
-            [['SEC-0001', 'Too high', '101']],
-        ];
+        $download = $this->actingAs($f['teacher'])->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
+        $cases = [[['', '', '101']], [['', '', '-1']], [['', '', 'word']], [['', '', '=2+2']]];
         foreach ($cases as $rows) {
-            $response = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-                'file' => UploadedFile::fake()->createWithContent('scores.csv', $this->scoreCsv($download, $rows)),
+            $response = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+                'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $this->scoreWorkbook($download, $rows)),
             ])->assertOk();
             $this->assertGreaterThan(0, $response->viewData('uploadPreview')['error_count']);
         }
         $this->assertDatabaseCount('results', 0);
 
-        $atomicPreview = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $this->scoreCsv($download, [
+        $atomicPreview = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $this->scoreWorkbook($download, [
                 ['SEC-0001', 'Alpha', '70'], ['SEC-0002', 'Beta', '80'],
             ])),
         ])->assertOk()->viewData('uploadPreview');
@@ -389,11 +405,12 @@ class TeacherResultsWorkspaceTest extends TestCase
             'subject_id' => $f['math']->id, 'term_id' => $f['term']->id,
             'result_template_id' => $f['template']->id, 'status' => 'Approved',
         ]);
-        $this->post(route('results.teacher.csv.apply', [$f['classOne'], $f['math']]), [
+        $this->post(route('results.teacher.excel.apply', [$f['classOne'], $f['math']]), [
             'upload_token' => $atomicPreview['token'],
-        ])->assertSessionHasErrors('file');
-        $this->assertDatabaseMissing('results', ['student_id' => $f['studentA']->id]);
+        ])->assertRedirect();
+        $this->assertDatabaseHas('results', ['student_id' => $f['studentA']->id, 'status' => 'Draft']);
         app(TenantContext::class)->set($f['school']->id);
+        Result::where('student_id', $f['studentA']->id)->delete();
         $changedLock->delete();
 
         app(TenantContext::class)->set($f['school']->id);
@@ -407,68 +424,117 @@ class TeacherResultsWorkspaceTest extends TestCase
             'subject_id' => $f['math']->id, 'term_id' => $f['term']->id,
             'result_template_id' => $f['template']->id, 'status' => 'Approved',
         ]);
-        $response = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $this->scoreCsv($download, [
+        $response = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $this->scoreWorkbook($download, [
                 ['SEC-0001', 'Alpha', '70'], ['SEC-0002', 'Beta', '80'],
             ])),
         ])->assertOk();
-        $this->assertSame(2, $response->viewData('uploadPreview')['error_count']);
+        $this->assertSame(0, $response->viewData('uploadPreview')['error_count']);
+        $this->assertSame(2, $response->viewData('uploadPreview')['rows_skipped']);
+        $this->assertSame(0, $response->viewData('uploadPreview')['scores_to_save']);
         $this->assertDatabaseHas('results', ['student_id' => $f['studentA']->id, 'status' => 'Submitted']);
         $this->assertDatabaseHas('results', ['student_id' => $f['studentB']->id, 'status' => 'Approved']);
     }
 
-    public function test_pair_csv_comment_blank_partial_and_name_rules_are_enforced(): void
+    public function test_pair_excel_blank_cells_leave_scores_unchanged_and_hidden_identity_is_enforced(): void
     {
         $f = $this->fixture();
         $second = app(ResultConfiguration::class)->addComponent($f['section']->id, 'CA', 20);
         ResultTemplateComponent::create(['result_template_id' => $f['template']->id, 'assessment_component_id' => $second->id, 'position' => 2]);
-        $download = $this->actingAs($f['teacher'])->get(route('results.teacher.csv.template', [$f['classOne'], $f['math']]))->getContent();
+        $f['section']->update(['result_subject_total' => 120]);
+        $download = $this->actingAs($f['teacher'])->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
 
-        $mismatch = preg_replace('/^.*\R/u', "# Scores for English · JS 1 · First term 2026/2027\r\n", $download, 1);
-        $response = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $mismatch),
+        $mismatch = $this->changeWorkbookMetadata($download, 'subject_id', $f['english']->id);
+        $response = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $mismatch),
         ])->assertOk();
-        $this->assertStringContainsString('different subject, class or term', $response->getContent());
+        $this->assertStringContainsString('hidden subject_id', $response->getContent());
 
-        $partial = $this->scoreCsv($download, [['SEC-0001', 'Ignored name', '70', '']]);
-        $response = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $partial),
+        $wrongVersion = $this->changeWorkbookMetadata($download, 'version', 'old-format');
+        $response = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $wrongVersion),
         ])->assertOk();
-        $this->assertStringContainsString('fill every component or leave the row blank', $response->getContent());
+        $this->assertStringContainsString('different class, term or format version', $response->getContent());
 
-        $valid = $this->scoreCsv($download, [
+        $partial = $this->scoreWorkbook($download, [['SEC-0001', 'Ignored name', '70', '']]);
+        $response = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $partial),
+        ])->assertOk();
+        $partialPreview = $response->viewData('uploadPreview');
+        $this->assertSame(0, $partialPreview['error_count']);
+        $this->assertSame(1, $partialPreview['scores_to_save']);
+
+        $valid = $this->scoreWorkbook($download, [
             ['SEC-0001', 'Definitely not the pupil name', '70', '15'],
             ['SEC-0002', 'Also ignored', '', ''],
         ]);
-        $preview = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $valid),
+        $preview = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $valid),
         ])->assertOk()->viewData('uploadPreview');
-        $this->assertSame(1, $preview['ready_count']);
-        $this->assertSame(1, $preview['skipped_count']);
-        $this->post(route('results.teacher.csv.apply', [$f['classOne'], $f['math']]), ['upload_token' => $preview['token']])->assertRedirect();
+        $this->assertSame(1, $preview['pupils_found']);
+        $this->assertSame(2, $preview['scores_to_save']);
+        $this->post(route('results.teacher.excel.apply', [$f['classOne'], $f['math']]), ['upload_token' => $preview['token']])->assertRedirect();
         $this->assertDatabaseHas('results', ['student_id' => $f['studentA']->id, 'total_score' => 85]);
         $this->assertDatabaseMissing('results', ['student_id' => $f['studentB']->id]);
     }
 
-    public function test_pair_csv_apply_is_atomic_audited_and_template_neutralises_formula_names(): void
+    public function test_pair_excel_apply_is_atomic_audited_and_template_neutralises_formula_names(): void
     {
         $f = $this->fixture();
         app(TenantContext::class)->set($f['school']->id);
         $f['studentA']->user->update(['name' => '=2+2']);
-        $download = $this->actingAs($f['teacher'])->get(route('results.teacher.csv.template', [$f['classOne'], $f['math']]))->getContent();
-        $this->assertStringContainsString("'=2+2", $download);
-        $csv = $this->scoreCsv($download, [['SEC-0001', 'Ignored', '60'], ['SEC-0002', 'Ignored', '70']]);
-        $preview = $this->post(route('results.teacher.csv.preview', [$f['classOne'], $f['math']]), [
-            'file' => UploadedFile::fake()->createWithContent('scores.csv', $csv),
+        $download = $this->actingAs($f['teacher'])->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
+        $this->assertSame("'=2+2", $this->workbookValue($download, 'Scores', 'A2'));
+        $workbook = $this->scoreWorkbook($download, [['SEC-0001', 'Ignored', '60'], ['SEC-0002', 'Ignored', '70']]);
+        $preview = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
+            'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $workbook),
         ])->assertOk()->viewData('uploadPreview');
-        $this->post(route('results.teacher.csv.apply', [$f['classOne'], $f['math']]), ['upload_token' => $preview['token']])->assertRedirect();
+        $this->post(route('results.teacher.excel.apply', [$f['classOne'], $f['math']]), ['upload_token' => $preview['token']])->assertRedirect();
 
         $this->assertDatabaseCount('results', 2);
         app(TenantContext::class)->set($f['school']->id);
-        $audit = AuditLog::where('action', 'teacher_score_csv_applied')->firstOrFail();
-        $this->assertSame(2, $audit->metadata['pupils_updated']);
+        $audit = AuditLog::where('action', 'result_excel_applied')->firstOrFail();
+        $this->assertSame(2, $audit->metadata['pupils']);
         $this->assertSame($f['teacher']->id, $audit->user_id);
         $this->assertSame(2, ResultItem::count());
+    }
+
+    public function test_excel_safety_rejects_other_types_renamed_files_and_workbook_limits(): void
+    {
+        $excel = app(SchoolExcel::class);
+
+        foreach (['scores.csv', 'scores.xls', 'scores.xlsm'] as $name) {
+            try {
+                $excel->load(UploadedFile::fake()->createWithContent($name, 'not a workbook'));
+                $this->fail($name.' should be refused.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('.xlsx', $exception->errors()['file'][0]);
+            }
+        }
+
+        try {
+            $excel->load(UploadedFile::fake()->createWithContent('renamed.xlsx', 'not a workbook'));
+            $this->fail('A renamed non-workbook should be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('not a valid', $exception->errors()['file'][0]);
+        }
+
+        try {
+            $excel->load(UploadedFile::fake()->createWithContent('too-large.xlsx', str_repeat('x', SchoolExcel::MAX_BYTES + 1)));
+            $this->fail('An oversized workbook should be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('5 MB or smaller', $exception->errors()['file'][0]);
+        }
+
+        $tooManySheets = new Spreadsheet;
+        for ($index = 1; $index <= SchoolExcel::MAX_SHEETS; $index++) {
+            $tooManySheets->createSheet()->setTitle('Sheet '.($index + 1));
+        }
+        $this->assertWorkbookLimitMessage($tooManySheets, 'more than 60 sheets');
+
+        $tooManyRows = new Spreadsheet;
+        $tooManyRows->getActiveSheet()->setCellValue('A'.(SchoolExcel::MAX_ROWS + 1), 'over limit');
+        $this->assertWorkbookLimitMessage($tooManyRows, 'more than 5,000 rows');
     }
 
     private function fixture(): array
@@ -476,6 +542,7 @@ class TeacherResultsWorkspaceTest extends TestCase
         $school = School::create(['name' => 'Oakfield']);
         config()->set('tenancy.default_school_id', $school->id);
         app(TenantContext::class)->set($school->id);
+        SchoolSetting::create(['uses_registration_numbers' => true]);
         $permission = Permission::create(['name' => 'enter_results']);
         $role = Role::create(['name' => 'Teacher']);
         $role->permissions()->attach($permission);
@@ -537,18 +604,69 @@ class TeacherResultsWorkspaceTest extends TestCase
         ]);
     }
 
-    private function scoreCsv(string $template, array $rows): string
+    private function scoreWorkbook(string $template, array $rows): string
     {
-        $lines = preg_split('/\R/', preg_replace('/^\xEF\xBB\xBF/', '', $template));
-        $csv = "\xEF\xBB\xBF".$lines[0]."\r\n".$lines[1]."\r\n";
-        foreach ($rows as $row) {
-            $stream = fopen('php://temp', 'r+');
-            fputcsv($stream, $row, ',', '"', '');
-            rewind($stream);
-            $csv .= rtrim(stream_get_contents($stream), "\r\n")."\r\n";
-            fclose($stream);
+        $path = tempnam(sys_get_temp_dir(), 'result-xlsx-');
+        file_put_contents($path, $template);
+        $book = IOFactory::load($path);
+        foreach (array_values($rows) as $index => $row) {
+            foreach (array_slice($row, 2) as $component => $value) {
+                $book->getSheetByName('Scores')->setCellValue([$component + 2, $index + 2], $value === '' ? null : $value);
+            }
         }
+        (new Xlsx($book))->save($path);
+        $contents = file_get_contents($path);
+        unlink($path);
+        $book->disconnectWorksheets();
 
-        return $csv;
+        return $contents;
+    }
+
+    private function workbookValue(string $contents, string $sheet, string $cell): mixed
+    {
+        $path = tempnam(sys_get_temp_dir(), 'result-xlsx-');
+        file_put_contents($path, $contents);
+        $book = IOFactory::load($path);
+        $value = $book->getSheetByName($sheet)?->getCell($cell)->getValue();
+        $book->disconnectWorksheets();
+        unlink($path);
+
+        return $value;
+    }
+
+    private function changeWorkbookMetadata(string $contents, string $key, int|string $value): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'result-xlsx-');
+        file_put_contents($path, $contents);
+        $book = IOFactory::load($path);
+        $sheet = $book->getSheetByName('_oakfield_identity');
+        for ($row = 1; $row <= $sheet->getHighestDataRow(); $row++) {
+            if ((string) $sheet->getCell('A'.$row)->getValue() === $key) {
+                $sheet->setCellValue('B'.$row, $value);
+                break;
+            }
+        }
+        (new Xlsx($book))->save($path);
+        $changed = file_get_contents($path);
+        $book->disconnectWorksheets();
+        unlink($path);
+
+        return $changed;
+    }
+
+    private function assertWorkbookLimitMessage(Spreadsheet $book, string $message): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'result-limit-xlsx-');
+        (new Xlsx($book))->save($path);
+        $contents = file_get_contents($path);
+        unlink($path);
+        $book->disconnectWorksheets();
+
+        try {
+            app(SchoolExcel::class)->load(UploadedFile::fake()->createWithContent('scores.xlsx', $contents));
+            $this->fail('The workbook limit should be enforced.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString($message, $exception->errors()['file'][0]);
+        }
     }
 }

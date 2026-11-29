@@ -3,6 +3,7 @@
 namespace App\Modules\Admissions\Models;
 
 use App\Modules\Academics\Models\AcademicLevel;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
 use App\Modules\Core\Models\User;
 use App\Modules\Payments\Models\Receipt;
@@ -17,7 +18,7 @@ class Application extends Model
 
     protected $fillable = [
         'public_reference', 'child_first_name', 'child_surname', 'child_other_names', 'date_of_birth',
-        'gender', 'applied_level_id', 'previous_school', 'guardian_name', 'guardian_relationship',
+        'gender', 'applied_level_id', 'class_id', 'previous_school', 'guardian_name', 'guardian_relationship',
         'guardian_phone', 'guardian_email', 'guardian_address', 'username', 'active_username_key',
         'status', 'fee_amount_kobo', 'currency', 'access_token_hash', 'consented_at', 'consent_version',
         'expires_at', 'registered_at', 'last_checked_at', 'confirmed_attempt_id',
@@ -43,6 +44,11 @@ class Application extends Model
     public function level(): BelongsTo
     {
         return $this->belongsTo(AcademicLevel::class, 'applied_level_id');
+    }
+
+    public function appliedClass(): BelongsTo
+    {
+        return $this->belongsTo(SchoolClass::class, 'class_id');
     }
 
     public function attempts(): HasMany

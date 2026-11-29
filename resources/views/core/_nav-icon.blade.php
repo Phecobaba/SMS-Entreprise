@@ -5,7 +5,7 @@
         'Results' => 'report',
         'Academics', 'Classes' => 'school',
         'Bulk subjects' => 'book',
-        'Teacher assignments' => 'clipboard-list',
+        'Teacher assignments', 'Subject teachers' => 'clipboard-list',
         'Promotion' => 'arrow-up',
         'Assignments' => 'clipboard-list',
         'Attendance', 'Alerts' => 'calendar-check',

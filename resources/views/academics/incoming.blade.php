@@ -43,7 +43,7 @@
                     <div class="pr-review-row"><div><b>{{ $pupil->user?->name }}</b><small>{{ $pupil->awaitingFromClassArm?->schoolClass?->name }}</small></div><span>{{ $intent === 'accept' ? $row['arm']->schoolClass?->name.' · '.$row['arm']->name : 'Not continuing' }}</span></div>
                 @endforeach
             </div>
-            @if($intent === 'accept')<div class="ad-meta"><b>Registration numbers</b>@foreach($plan['rows'] as $row)<p>{{ $row['student']->user?->name }}: {{ $row['registration']['old_number'] ?: 'Not issued' }} → {{ $row['registration']['new_number'] }}@if($row['registration']['adjusted']) · Adjusted because that number is already used @endif</p>@endforeach</div>@endif
+            @if($intent === 'accept' && $hasRegistrationNumber)<div class="ad-meta"><b>Registration numbers</b>@foreach($plan['rows'] as $row)<p>{{ $row['student']->user?->name }}: {{ $row['registration']['old_number'] ?: 'Not issued' }} → {{ $row['registration']['new_number'] }}@if($row['registration']['adjusted']) · Adjusted because that number is already used @endif</p>@endforeach</div>@endif
             <form method="post" action="{{ $intent === 'accept' ? route('academics.promotion.incoming.accept') : route('academics.promotion.incoming.not-continuing') }}" class="ad-bar">@csrf
                 <input type="hidden" name="section_id" value="{{ $selectedSection }}"><input type="hidden" name="intent" value="{{ $intent }}">
                 @if($plan['all_remaining'] ?? false)<input type="hidden" name="all_remaining" value="1">@endif

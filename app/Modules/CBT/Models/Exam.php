@@ -57,4 +57,10 @@ class Exam extends Model
         return $this->belongsToMany(AcademicLevel::class, 'exam_level', 'exam_id', 'level_id')
             ->withPivot('school_id');
     }
+
+    public function admissionClasses(): BelongsToMany
+    {
+        return $this->belongsToMany(SchoolClass::class, 'exam_class', 'exam_id', 'class_id')
+            ->withPivot('school_id');
+    }
 }

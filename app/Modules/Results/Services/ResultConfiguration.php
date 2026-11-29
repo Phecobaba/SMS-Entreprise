@@ -2,6 +2,7 @@
 
 namespace App\Modules\Results\Services;
 
+use App\Modules\Academics\Models\Section;
 use App\Modules\Academics\Services\AcademicCalendar;
 use App\Modules\Academics\Services\ResultAcademicCatalog;
 use App\Modules\Core\Models\User;
@@ -20,8 +21,9 @@ class ResultConfiguration
 {
     public function addComponent(int $sectionId, string $name, float $maxScore): AssessmentComponent
     {
-        if ($maxScore <= 0 || $maxScore > 100) {
-            throw ValidationException::withMessages(['max_score' => 'The maximum score must be greater than zero and at most 100.']);
+        $subjectTotal = (float) Section::whereKey($sectionId)->value('result_subject_total');
+        if ($maxScore <= 0 || $maxScore > $subjectTotal) {
+            throw ValidationException::withMessages(['max_score' => 'The maximum score must be greater than zero and no more than the Section Subject total.']);
         }
 
         return AssessmentComponent::create(['section_id' => $sectionId, 'name' => $name, 'max_score' => $maxScore]);
@@ -30,6 +32,50 @@ class ResultConfiguration
     public function addScheme(int $sectionId, string $name): GradingScheme
     {
         return GradingScheme::create(['section_id' => $sectionId, 'name' => $name]);
+    }
+
+    public function copyScheme(GradingScheme $scheme, string $name, User $actor, ?int $targetSectionId = null): GradingScheme
+    {
+        return DB::transaction(function () use ($scheme, $name, $actor, $targetSectionId): GradingScheme {
+            $sectionId = $targetSectionId ?: $scheme->section_id;
+            $copy = GradingScheme::create(['section_id' => $sectionId, 'name' => trim($name)]);
+            foreach (GradeBand::where('grading_scheme_id', $scheme->id)->orderBy('min_score')->get() as $band) {
+                GradeBand::create([
+                    'grading_scheme_id' => $copy->id,
+                    'min_score' => $band->min_score,
+                    'max_score' => $band->max_score,
+                    'grade' => $band->grade,
+                    'remark' => $band->remark,
+                ]);
+            }
+            app(AuditRecorder::class)->record($actor, 'grading_scheme_copied', $copy, [
+                'source_scheme_id' => $scheme->id,
+                'source_section_id' => $scheme->section_id,
+                'target_section_id' => $sectionId,
+            ], 'Results', 'Copied a Grade scale for later use.');
+
+            return $copy;
+        });
+    }
+
+    public function updateSubjectTotal(Section $section, float $total, User $actor): Section
+    {
+        $count = Result::whereHas('template', fn ($query) => $query->where('section_id', $section->id))->count();
+        if ($count > 0) {
+            throw ValidationException::withMessages([
+                'subject_total' => "This is locked because {$count} results use it. Create a new template for later terms.",
+            ]);
+        }
+        if ($total <= 0 || $total > 9999.99) {
+            throw ValidationException::withMessages(['subject_total' => 'The Subject total must be greater than zero and at most 9,999.99.']);
+        }
+        $before = (float) $section->result_subject_total;
+        $section->update(['result_subject_total' => round($total, 2)]);
+        app(AuditRecorder::class)->record($actor, 'result_subject_total_updated', $section, [
+            'before' => $before, 'after' => (float) $section->result_subject_total,
+        ], 'Results', 'Changed the Section Result subject total.');
+
+        return $section->refresh();
     }
 
     public function addBand(int $schemeId, int $min, int $max, string $grade, ?string $remark): GradeBand
@@ -104,8 +150,9 @@ class ResultConfiguration
     public function updateComponent(AssessmentComponent $component, string $name, float $maxScore, User $actor): AssessmentComponent
     {
         $this->assertComponentUnlocked($component);
-        if ($maxScore <= 0 || $maxScore > 100) {
-            throw ValidationException::withMessages(['max_score' => 'The maximum score must be greater than zero and at most 100.']);
+        $subjectTotal = (float) Section::whereKey($component->section_id)->value('result_subject_total');
+        if ($maxScore <= 0 || $maxScore > $subjectTotal) {
+            throw ValidationException::withMessages(['max_score' => 'The maximum score must be greater than zero and no more than the Section Subject total.']);
         }
         $before = $component->only(['name', 'max_score']);
         $component->update(['name' => trim($name), 'max_score' => $maxScore]);
@@ -335,6 +382,8 @@ class ResultConfiguration
             || AssessmentComponent::whereIn('id', $ids)->where('section_id', $sectionId)->count() !== count($ids)) {
             throw ValidationException::withMessages(['components' => 'Choose distinct assessment components from the template’s Section.']);
         }
+        app(GradeScale::class)->assertComplete($schemeId);
+        app(ResultPercentage::class)->assertTemplateTotal($sectionId, $ids);
     }
 
     private function scopeKey(int $sectionId, ?int $levelId, ?int $classId): string

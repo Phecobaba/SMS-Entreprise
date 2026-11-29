@@ -33,7 +33,7 @@ class ResultConfigurationAccess
                 $this->assertSection($actor, $requestedSectionId);
             }
 
-            return $requestedSectionId;
+            return $requestedSectionId ?? $this->sectionIds($actor)[0] ?? null;
         }
 
         $ids = $this->sectionIds($actor);

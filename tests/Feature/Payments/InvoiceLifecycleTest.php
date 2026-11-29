@@ -17,6 +17,7 @@ use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\School;
 use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\TenantContext;
 use App\Modules\Payments\Models\Invoice;
 use App\Modules\Payments\Models\ManualPaymentSubmission;
@@ -166,6 +167,8 @@ class InvoiceLifecycleTest extends TestCase
     public function test_registration_number_renders_on_financial_views_and_record_payment_searches_current_and_history_without_cross_school_leaks(): void
     {
         $f = $this->fixture();
+        SchoolSetting::firstOrFail()->update(['uses_registration_numbers' => true]);
+        app(SchoolFeatures::class)->refresh();
         $f['student']->update(['registration_number' => 'OLD-ADA-1']);
         StudentRegistrationNumberHistory::create([
             'student_id' => $f['student']->id, 'old_number' => null, 'new_number' => 'OLD-ADA-1',
@@ -222,6 +225,48 @@ class InvoiceLifecycleTest extends TestCase
             ->assertOk()->assertDontSee('Foreign Pupil')->assertDontSee('FOREIGN-CURRENT');
     }
 
+    public function test_disabled_registration_numbers_are_hidden_from_financial_views_and_search(): void
+    {
+        $f = $this->fixture();
+        $f['student']->update(['registration_number' => 'HIDDEN-ADA-1']);
+        $studentUser = $f['student']->user;
+
+        $this->actingAs($f['bursar'])->get(route('payments.record.index', ['q' => 'HIDDEN-ADA-1']))
+            ->assertOk()->assertDontSee('Ada Learner')->assertDontSee('Registration number');
+        $this->get(route('payments.invoices.show', $f['invoice']))
+            ->assertOk()->assertDontSee('HIDDEN-ADA-1')->assertDontSee('Registration number');
+        $this->actingAs($studentUser)->get(route('payments.mine.index'))
+            ->assertOk()->assertDontSee('HIDDEN-ADA-1')->assertDontSee('Registration number');
+    }
+
+    public function test_admin_only_free_access_switch_bypasses_result_and_attendance_gates_without_changing_money(): void
+    {
+        $f = $this->fixture();
+        $access = app(ResultPaymentAccess::class);
+        $outstanding = app(PaymentLedger::class)->termFeeOutstandingKobo($f['student']->id);
+
+        $this->assertThrows(fn () => $access->authorize($f['card'], $f['student']->user), AuthorizationException::class);
+        $this->assertThrows(fn () => $access->authorize($f['card'], $f['parent']), AuthorizationException::class);
+        $this->assertThrows(fn () => $access->authorizeAttendance($f['student']->id, $f['student']->user), AuthorizationException::class);
+        $this->assertThrows(fn () => $access->authorizeAttendance($f['student']->id, $f['parent']), AuthorizationException::class);
+        $this->actingAs($f['bursar'])->put(route('school-profile.update'), ['allow_access_without_payment' => 1])->assertForbidden();
+
+        $this->actingAs($f['admin'])->put(route('school-profile.update'), ['allow_access_without_payment' => 1])
+            ->assertRedirect(route('school-profile.edit'));
+        app(TenantContext::class)->set($f['school']->id);
+        $access->authorize($f['card'], $f['student']->user);
+        $access->authorize($f['card'], $f['parent']);
+        $access->authorizeAttendance($f['student']->id, $f['student']->user);
+        $access->authorizeAttendance($f['student']->id, $f['parent']);
+
+        $this->assertSame($outstanding, app(PaymentLedger::class)->termFeeOutstandingKobo($f['student']->id));
+        $this->assertSame('Unpaid', $f['invoice']->fresh()->status);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'payment_access_setting_changed', 'user_id' => $f['admin']->id,
+        ]);
+        $this->actingAs($f['admin'])->get(route('dashboard'))->assertOk()->assertSee('Access without payment is on');
+    }
+
     private function fixture(): array
     {
         $school = School::create(['name' => 'Oakfield']);
@@ -232,7 +277,7 @@ class InvoiceLifecycleTest extends TestCase
         $bursar = User::create(['name' => 'Bursar', 'email' => 'bursar-life@example.test', 'password' => 'long-password-here']);
         $studentUser = User::create(['name' => 'Ada Learner', 'email' => 'student-life@example.test', 'password' => 'long-password-here']);
         $parentUser = User::create(['name' => 'Ada Parent', 'email' => 'parent-life@example.test', 'password' => 'long-password-here']);
-        foreach (['manage_payments', 'manage_fee_schedule', 'approve_payments'] as $permission) {
+        foreach (['manage_payments', 'manage_fee_schedule', 'approve_payments', 'manage_school_profile', 'view_all_sections', 'view_dashboard'] as $permission) {
             Permission::firstOrCreate(['name' => $permission]);
         }
         $adminRole = Role::create(['name' => 'School Admin']);

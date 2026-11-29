@@ -3,6 +3,7 @@
 namespace App\Modules\Results\Models;
 
 use App\Modules\Academics\Models\ClassArm;
+use App\Modules\Academics\Models\Subject;
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
 use App\Modules\Core\Models\User;
 use Illuminate\Database\Eloquent\Model;
@@ -38,6 +39,11 @@ class Result extends Model
     public function submittedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'submitted_by');
+    }
+
+    public function subject(): BelongsTo
+    {
+        return $this->belongsTo(Subject::class);
     }
 
     public function audit(): HasMany

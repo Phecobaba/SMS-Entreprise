@@ -21,6 +21,7 @@ use App\Modules\Results\Services\GradeScale;
 use App\Modules\Results\Services\ResultCards;
 use App\Modules\Results\Services\ResultConfiguration;
 use App\Modules\Results\Services\ResultConfigurationAccess;
+use App\Modules\Results\Services\ResultEntryMode;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -35,6 +36,8 @@ class ResultConfigurationController extends Controller
         $actor = $request->user();
         $requestedSectionId = $request->filled('section') ? (int) $request->query('section') : null;
         $selectedSectionId = $access->selectedSectionId($actor, $requestedSectionId);
+        $step = in_array($request->query('step'), ['components', 'grade-scale', 'template', 'comments'], true)
+            ? $request->query('step') : 'components';
         $isAdmin = $access->isAdmin($actor);
         $locked = ! $isAdmin && $selectedSectionId === null;
         $components = AssessmentComponent::with('section')->withCount(['resultItems', 'templateEntries'])->orderBy('name');
@@ -69,6 +72,15 @@ class ResultConfigurationController extends Controller
         $componentOptions = AssessmentComponent::with('section')->when($selectedSectionId, fn (Builder $query) => $query->where('section_id', $selectedSectionId))->orderBy('name')->get();
         $coverageSchemes = (clone $schemes)->with('bands')->get();
 
+        $selectedSection = $selectedSectionId ? Section::find($selectedSectionId) : null;
+        $selectedResultCount = $selectedSectionId
+            ? Result::whereHas('template', fn (Builder $query) => $query->where('section_id', $selectedSectionId))->count()
+            : 0;
+        $completeSchemeCount = $selectedSectionId
+            ? $coverageSchemes->where('section_id', $selectedSectionId)->filter(fn (GradingScheme $scheme): bool => $gradeScale->coverageFor($scheme->bands->sortBy('min_score')->values())['complete'])->count()
+            : 0;
+        $activeTemplateCount = $selectedSectionId ? (clone $templates)->whereNull('retired_at')->count() : 0;
+
         return view('results.configuration', [
             'components' => $components->paginate(15, ['*'], 'components_page')->withQueryString(),
             'schemes' => $schemes->paginate(15, ['*'], 'schemes_page')->withQueryString(),
@@ -80,7 +92,13 @@ class ResultConfigurationController extends Controller
             'schemeOptions' => $schemeOptions,
             'sections' => Section::orderBy('name')->get(),
             'selectedSectionId' => $selectedSectionId,
-            'selectedSection' => $selectedSectionId ? Section::find($selectedSectionId) : null,
+            'selectedSection' => $selectedSection,
+            'entryMode' => app(ResultEntryMode::class)->forSection($selectedSection),
+            'entryModeResultCount' => $selectedSection ? app(ResultEntryMode::class)->currentTermResultCount($selectedSection) : 0,
+            'step' => $step,
+            'selectedResultCount' => $selectedResultCount,
+            'completeSchemeCount' => $completeSchemeCount,
+            'activeTemplateCount' => $activeTemplateCount,
             'isAdmin' => $isAdmin,
             'locked' => $locked,
             'commentRanges' => $selectedSectionId ? CommentRange::where('section_id', $selectedSectionId)->orderBy('comment_type')->orderBy('min_average')->get() : collect(),
@@ -103,7 +121,7 @@ class ResultConfigurationController extends Controller
         $sectionId = $access->createSectionId($request->user(), $request->input('section_id'));
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('assessment_components')->where(fn ($query) => $query->where('school_id', $context->id())->where('section_id', $sectionId))],
-            'max_score' => ['required', 'numeric', 'gt:0', 'lte:100'],
+            'max_score' => ['required', 'numeric', 'gt:0', 'lte:9999.99'],
         ]);
         $configuration->addComponent($sectionId, $data['name'], (float) $data['max_score']);
 
@@ -116,7 +134,7 @@ class ResultConfigurationController extends Controller
         $access->assertImmutableSection($request->input('section_id'), (int) $component->section_id);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('assessment_components')->where(fn ($query) => $query->where('school_id', $context->id())->where('section_id', $component->section_id))->ignore($component->id)],
-            'max_score' => ['required', 'numeric', 'gt:0', 'lte:100'],
+            'max_score' => ['required', 'numeric', 'gt:0', 'lte:9999.99'],
         ]);
         $configuration->updateComponent($component, $data['name'], (float) $data['max_score'], $request->user());
 
@@ -138,6 +156,41 @@ class ResultConfigurationController extends Controller
         $configuration->addScheme($sectionId, $data['name']);
 
         return redirect()->route('results.configuration')->with('status', 'Grade scale saved.');
+    }
+
+    public function copyScheme(GradingScheme $scheme, Request $request, ResultConfiguration $configuration, ResultConfigurationAccess $access, TenantContext $context): RedirectResponse
+    {
+        $access->assertScheme($request->user(), $scheme);
+        $targetSectionId = $request->filled('target_section_id') ? (int) $request->input('target_section_id') : (int) $scheme->section_id;
+        if ($targetSectionId !== (int) $scheme->section_id) {
+            abort_unless($request->user()->can('manage_result_settings') && $request->user()->can('view_all_sections'), 403);
+            $access->assertSection($request->user(), $targetSectionId);
+        }
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:100', Rule::unique('grading_schemes')->where(fn ($query) => $query->where('school_id', $context->id())->where('section_id', $targetSectionId))],
+            'target_section_id' => ['nullable', 'integer'],
+        ]);
+        $configuration->copyScheme($scheme, $data['name'], $request->user(), $targetSectionId);
+
+        return redirect()->route('results.configuration', ['section' => $targetSectionId, 'step' => 'grade-scale'])->with('status', 'Grade scale copied. You can now edit the copy.');
+    }
+
+    public function entryMode(Section $section, Request $request, ResultEntryMode $entryMode): RedirectResponse
+    {
+        $data = $request->validate(['result_entry_mode' => ['required', 'in:subject_teachers,class_managers']]);
+        $entryMode->update($section, $data['result_entry_mode'], $request->user());
+
+        return redirect()->route('results.configuration', ['section' => $section->id])
+            ->with('status', 'Result entry setting saved.');
+    }
+
+    public function subjectTotal(Section $section, Request $request, ResultConfiguration $configuration, ResultConfigurationAccess $access): RedirectResponse
+    {
+        $access->assertSection($request->user(), $section->id);
+        $data = $request->validate(['subject_total' => ['required', 'numeric', 'gt:0', 'lte:9999.99']]);
+        $configuration->updateSubjectTotal($section, (float) $data['subject_total'], $request->user());
+
+        return redirect()->route('results.configuration', ['section' => $section->id])->with('status', 'Subject total saved.');
     }
 
     public function updateScheme(GradingScheme $scheme, Request $request, ResultConfiguration $configuration, ResultConfigurationAccess $access, TenantContext $context): RedirectResponse

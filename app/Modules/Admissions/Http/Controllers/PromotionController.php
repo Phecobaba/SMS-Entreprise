@@ -71,11 +71,11 @@ class PromotionController extends Controller
         $data = $request->validate([
             'student_id' => ['required', 'integer'],
             'destination_class_id' => ['required', 'integer'],
-            'destination_arm_id' => ['required', 'integer'],
+            'destination_arm_id' => ['nullable', 'integer'],
         ]);
         $promotion->moveOne(
             $request->user(), (int) $data['student_id'],
-            (int) $data['destination_class_id'], (int) $data['destination_arm_id'],
+            (int) $data['destination_class_id'], isset($data['destination_arm_id']) ? (int) $data['destination_arm_id'] : null,
         );
 
         return redirect()->route('academics.promotion.index')->with('status', 'Student moved. Past results and attendance were unchanged.');

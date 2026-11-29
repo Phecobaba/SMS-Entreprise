@@ -70,6 +70,7 @@ class ParentDashboardQueryCountTest extends TestCase
 
     private function dashboardQueryCount(User $parent): int
     {
+        app()->forgetScopedInstances();
         DB::flushQueryLog();
         DB::enableQueryLog();
         $this->actingAs($parent)->get(route('dashboard'))->assertOk();

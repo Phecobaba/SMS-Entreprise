@@ -14,11 +14,11 @@ class Section extends Model
 {
     use BelongsToTenant;
 
-    protected $fillable = ['name', 'head_title', 'learner_term', 'principal_comment_mode', 'proprietor_comment_mode', 'classes_arranged_by', 'classes_arranged_at', 'registration_prefix', 'registration_code'];
+    protected $fillable = ['name', 'head_title', 'learner_term', 'principal_comment_mode', 'proprietor_comment_mode', 'classes_arranged_by', 'classes_arranged_at', 'registration_prefix', 'registration_code', 'result_subject_total', 'result_entry_mode'];
 
     protected function casts(): array
     {
-        return ['classes_arranged_at' => 'datetime'];
+        return ['classes_arranged_at' => 'datetime', 'result_subject_total' => 'decimal:2'];
     }
 
     public function classesArrangedBy(): BelongsTo

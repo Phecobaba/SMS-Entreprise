@@ -18,6 +18,7 @@ use App\Modules\Core\Models\School;
 use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\CurrentSchoolProfile;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\TenantContext;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentLedger;
@@ -29,7 +30,6 @@ use App\Modules\Results\Models\ResultItem;
 use App\Modules\Results\Services\ResultCards;
 use App\Modules\Results\Services\ResultConfiguration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -42,6 +42,7 @@ class ResultApprovalLockTest extends TestCase
         $school = School::create(['name' => 'Oakfield']);
         config()->set('tenancy.default_school_id', $school->id);
         app(TenantContext::class)->set($school->id);
+        SchoolSetting::create(['uses_registration_numbers' => true]);
 
         $teacher = User::create(['name' => 'Teacher', 'email' => 'teacher@example.test', 'password' => 'long-password-here', 'status' => 'active']);
         $formTeacher = User::create(['name' => 'Form Teacher', 'email' => 'form-teacher@example.test', 'password' => 'long-password-here', 'status' => 'active']);
@@ -85,7 +86,7 @@ class ResultApprovalLockTest extends TestCase
         $template = $configuration->addTemplate('Secondary default', $section->id, $level->id, null, $scheme->id, [$ca->id, $ca2->id, $assignment->id, $exam->id]);
         $this->assertTrue($template->show_subject_remarks);
 
-        $this->actingAs($principal)->get(route('results.configuration'))->assertOk()->assertSee('Secondary default');
+        $this->actingAs($principal)->get(route('results.configuration', ['step' => 'template']))->assertOk()->assertSee('Secondary default');
         $this->actingAs($teacher)->get(route('results.index'))->assertOk()->assertSee('My classes and subjects');
         $this->get(route('results.new', $student->id))->assertForbidden();
         $this->get(route('results.teacher.entry', [$class, $subject, $student]))->assertOk()->assertSee('Enter scores');
@@ -99,9 +100,6 @@ class ResultApprovalLockTest extends TestCase
         $result = Result::firstOrFail();
         $this->assertSame('Draft', $result->status);
         $this->get(route('results.show', $result))->assertOk()->assertSee('Submit for approval');
-        $validCsv = UploadedFile::fake()->createWithContent('draft-scores.csv', "student_id,subject_id,term_id,component_id,score\n{$student->id},{$subject->id},{$term->id},{$ca2->id},12\n");
-        $this->post(route('results.imports.store'), ['file' => $validCsv])->assertForbidden();
-
         $this->post(route('results.teacher.submit', [$class, $subject, $student]))->assertSessionHasNoErrors();
         $this->post(route('results.approve', $result))->assertForbidden();
         $this->actingAs($principal)->post(route('results.approve', $result))->assertSessionHasNoErrors();
@@ -115,8 +113,6 @@ class ResultApprovalLockTest extends TestCase
 
         $this->actingAs($teacher)->post(route('results.teacher.draft', [$class, $subject, $student]), ['scores' => [$ca->id => 1]])
             ->assertSessionHasErrors('result');
-        $csv = UploadedFile::fake()->createWithContent('scores.csv', "student_id,subject_id,term_id,component_id,score\n{$student->id},{$subject->id},{$term->id},{$ca->id},1\n");
-        $this->post(route('results.imports.store'), ['file' => $csv])->assertForbidden();
         app(TenantContext::class)->set($school->id);
         $this->assertSame('12.00', ResultItem::where('result_id', $result->id)->where('assessment_component_id', $ca->id)->firstOrFail()->score);
         $this->assertSame(['Upload', 'Submit', 'Approve'], ResultAuditLog::where('result_id', $result->id)->orderBy('id')->pluck('action')->all());
@@ -141,7 +137,7 @@ class ResultApprovalLockTest extends TestCase
             ->assertForbidden();
         app(TenantContext::class)->set($school->id);
         $this->assertNull($card->fresh()->class_teacher_comment);
-        $this->actingAs($formTeacher)->get(route('results.cards.show', $card))->assertOk()->assertSee('Class teacher comment');
+        $this->actingAs($formTeacher)->get(route('results.cards.show', $card))->assertOk()->assertSee('Class manager comment');
         $this->post(route('results.cards.comments', $card), ['class_teacher_comment' => 'Form teacher only'])
             ->assertSessionHasNoErrors();
         app(TenantContext::class)->set($school->id);
@@ -167,7 +163,7 @@ class ResultApprovalLockTest extends TestCase
         app(TenantContext::class)->set($school->id);
         Storage::fake('public');
         Storage::disk('public')->put('school-logos/test.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9gmR4AAAAASUVORK5CYII='));
-        SchoolSetting::create(['logo_path' => 'school-logos/test.png', 'address' => '1 Oakfield Road', 'motto' => 'Excellence']);
+        SchoolSetting::firstOrFail()->update(['logo_path' => 'school-logos/test.png', 'address' => '1 Oakfield Road', 'motto' => 'Excellence']);
         $this->actingAs($learner)->get(route('results.mine.show', $card))->assertOk()
             ->assertSee('Report card locked')->assertDontSee('Class broadsheet')
             ->assertDontSee('Mathematics')->assertDontSee('80.00%')->assertDontSee('Passed');
@@ -238,5 +234,13 @@ class ResultApprovalLockTest extends TestCase
         $this->assertStringNotContainsString('<th>Remark</th>', $offHtml);
         $this->assertStringNotContainsString('Needs improvement', $offHtml);
         $this->get(route('results.cards.pdf', $card))->assertOk()->assertHeader('content-type', 'application/pdf');
+        app(TenantContext::class)->set($school->id);
+        SchoolSetting::firstOrFail()->update(['uses_registration_numbers' => false]);
+        app(SchoolFeatures::class)->refresh();
+        $hiddenDetail = $cards->detail($card);
+        $this->assertNull($hiddenDetail['registrationNumber']);
+        $hiddenHtml = view('results.card-pdf', [...$hiddenDetail, 'profile' => $profile, 'broadsheet' => $cards->broadsheet($arm->id, $term->id)])->render();
+        $this->assertStringNotContainsString('Registration number', $hiddenHtml);
+        $this->assertStringNotContainsString('REG-CARD-100', $hiddenHtml);
     }
 }

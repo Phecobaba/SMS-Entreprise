@@ -24,6 +24,7 @@ class ReceiptIssuer
 
         $invoice->loadMissing([
             'lines', 'student.user', 'student.classArm.schoolClass', 'candidate.user', 'candidate.appliedLevel',
+            'candidate.application.appliedClass',
             'parentInvoice.payment', 'parentInvoice.partPayments.payment',
         ]);
         $recipient = $invoice->student?->user ?? $invoice->candidate?->user;
@@ -45,7 +46,9 @@ class ReceiptIssuer
                 ? ($parent?->name ?? $recipient?->name ?? 'Payer')
                 : $actor->name,
             'child_name' => $invoice->student?->user?->name ?? $invoice->candidate?->name,
-            'class_or_level' => $class ? trim($class->schoolClass?->name.' '.$class->name) : $invoice->candidate?->appliedLevel?->name,
+            'class_or_level' => $class
+                ? trim($class->schoolClass?->name.' '.$class->name)
+                : ($invoice->candidate?->application?->appliedClass?->name ?? $invoice->candidate?->appliedLevel?->name),
             'items' => $invoice->lines->isNotEmpty()
                 ? $invoice->lines->map(fn ($line): array => ['description' => $line->description, 'amount_kobo' => (int) $line->amount_kobo])->values()->all()
                 : [['description' => $invoice->purpose, 'amount_kobo' => (int) $payment->amount_kobo]],
@@ -75,7 +78,7 @@ class ReceiptIssuer
         if ($existing) {
             return $existing;
         }
-        $application->loadMissing('level');
+        $application->loadMissing(['appliedClass', 'level']);
 
         $receipt = Receipt::create([
             ...$this->schoolSnapshot(),
@@ -84,7 +87,7 @@ class ReceiptIssuer
             'number' => $this->nextNumber(),
             'payer_name' => $payer instanceof User ? $payer->name : $payer,
             'child_name' => trim($application->child_first_name.' '.$application->child_surname),
-            'class_or_level' => $application->level?->name,
+            'class_or_level' => $application->appliedClass?->name ?? $application->level?->name,
             'items' => [['description' => 'Application fee', 'amount_kobo' => (int) $application->fee_amount_kobo]],
             'amount_kobo' => $application->fee_amount_kobo,
             'currency' => $application->currency ?: 'NGN',

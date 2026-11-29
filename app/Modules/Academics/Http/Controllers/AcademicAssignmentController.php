@@ -103,6 +103,45 @@ class AcademicAssignmentController extends Controller
         ])->with('assignment_report', $report)->with('status', 'Teacher assignments saved.');
     }
 
+    public function storeTeacherAssignment(Request $request, AcademicAssignmentManager $manager): RedirectResponse
+    {
+        $data = $request->validate([
+            'section_id' => ['required', 'integer'],
+            'class_id' => ['required', 'integer'],
+            'subject_id' => ['required', 'integer'],
+            'teacher_id' => ['required', 'integer'],
+        ]);
+        $assignment = $manager->saveTeacherAssignment(
+            $request->user(), (int) $data['section_id'], (int) $data['class_id'],
+            (int) $data['subject_id'], (int) $data['teacher_id'],
+        );
+
+        return redirect()->route('academics.teacher-assignments.index', [
+            'section' => $data['section_id'],
+            'mode' => $request->input('return_mode') === 'class' ? 'class' : 'teacher',
+            'teacher_id' => $request->integer('return_teacher') ?: $assignment->user_id,
+            'class_id' => $request->integer('return_class') ?: $assignment->class_id,
+        ])->with('status', 'Subject teacher saved.');
+    }
+
+    public function destroyTeacherAssignment(int $assignment, Request $request, AcademicAssignmentManager $manager): RedirectResponse
+    {
+        $data = $request->validate([
+            'section_id' => ['required', 'integer'],
+            'confirm_results' => ['sometimes', 'accepted'],
+        ]);
+        $removed = $manager->removeTeacherAssignment(
+            $request->user(), (int) $data['section_id'], $assignment, $request->boolean('confirm_results'),
+        );
+
+        return redirect()->route('academics.teacher-assignments.index', [
+            'section' => $data['section_id'],
+            'mode' => $request->input('return_mode') === 'class' ? 'class' : 'teacher',
+            'teacher_id' => $request->integer('return_teacher') ?: $removed['user_id'],
+            'class_id' => $request->integer('return_class') ?: $removed['class_id'],
+        ])->with('status', 'Subject teacher removed from this class. Existing results were not changed.');
+    }
+
     private function bulkData(Request $request): array
     {
         return $request->validate([

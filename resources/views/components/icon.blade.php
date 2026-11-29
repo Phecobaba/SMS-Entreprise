@@ -14,6 +14,7 @@
         'logout' => '<path d="M10 8V5a2 2 0 0 1 2-2h7v18h-7a2 2 0 0 1-2-2v-3M15 12H3M6 9l-3 3 3 3"/>',
         'bell' => '<path d="M10 5a2 2 0 1 1 4 0 7 7 0 0 1 4 6v4l2 2H4l2-2v-4a7 7 0 0 1 4-6M10 21h4"/>',
         'dots' => '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+        'menu' => '<path d="M4 7h16M4 12h16M4 17h16"/>',
         'chevron-right' => '<path d="m9 6 6 6-6 6"/>', 'chevron-left' => '<path d="m15 6-6 6 6 6"/>',
         'book' => '<path d="M4 4h6a2 2 0 0 1 2 2v15a3 3 0 0 0-3-3H4zM20 4h-6a2 2 0 0 0-2 2v15a3 3 0 0 1 3-3h5z"/>',
         'flag' => '<path d="M5 21V4M5 5h11l-2 4 2 4H5"/>',
@@ -34,6 +35,8 @@
         'pencil' => '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4M13.5 6.5l4 4"/>',
         'plus' => '<path d="M12 5v14M5 12h14"/>',
         'trash' => '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+        'search' => '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+        'filter' => '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>',
     ];
 @endphp
 <svg {{ $attributes->class('oak-i') }} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-icon="{{ $name }}" aria-hidden="true">{!! $paths[$name] ?? $paths['info-circle'] !!}</svg>

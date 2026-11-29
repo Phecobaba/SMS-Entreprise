@@ -4,6 +4,7 @@ namespace App\Modules\Admissions\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Academics\Models\ClassArm;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Academics\Services\SectionAccess;
 use App\Modules\Admissions\Models\AdmissionChecklistItem;
 use App\Modules\Admissions\Models\Candidate;
@@ -64,7 +65,7 @@ class AdmissionController extends Controller
     public function index(Request $request, SectionAccess $sections): View
     {
         $candidates = $sections->scopeCandidates(Candidate::with([
-            'offer', 'appliedLevel.section', 'application.examSession',
+            'offer', 'appliedLevel.section', 'application.appliedClass.level.section', 'application.examSession',
             'examSubmissions' => fn ($query) => $query->where('status', 'Submitted')->latest('submitted_at'),
         ]), $request->user());
 
@@ -77,16 +78,19 @@ class AdmissionController extends Controller
     public function show(int $candidate, Request $request, SectionAccess $sections): View
     {
         $sections->assertCandidate($request->user(), $candidate);
-        $record = Candidate::with(['history', 'checklist.item', 'offer', 'student', 'appliedLevel.section'])->findOrFail($candidate);
-        $sectionId = $record->appliedLevel?->section_id;
-        $arms = ClassArm::with('schoolClass')->whereHas(
-            'schoolClass.level',
-            fn ($level) => $level->where('section_id', $sectionId),
+        $record = Candidate::with(['history', 'checklist.item', 'offer', 'student', 'appliedLevel.section', 'application.appliedClass.level.section'])->findOrFail($candidate);
+        $appliedClassId = $record->application?->class_id;
+        $sectionId = $record->application?->appliedClass?->level?->section_id ?? $record->appliedLevel?->section_id;
+        $classes = SchoolClass::with(['level', 'arms'])->when(
+            $appliedClassId,
+            fn ($query) => $query->whereKey($appliedClassId),
+            fn ($query) => $query->whereHas('level', fn ($level) => $level->where('section_id', $sectionId)),
         )->orderBy('id')->get();
 
         return view('admissions.show', [
             'candidate' => $record,
-            'arms' => $arms,
+            'classes' => $classes,
+            'arms' => $classes->flatMap->arms,
         ]);
     }
 
@@ -145,11 +149,20 @@ class AdmissionController extends Controller
     {
         app(SectionAccess::class)->assertCandidate($request->user(), $candidate);
         $data = $request->validate([
-            'class_arm_id' => ['required', 'integer'],
+            'class_id' => ['nullable', 'integer'],
+            'class_arm_id' => ['nullable', 'integer'],
             'override' => ['sometimes', 'boolean'],
             'override_reason' => ['nullable', 'required_if:override,1', 'string', 'min:10', 'max:500'],
         ]);
-        $pipeline->convert(Candidate::findOrFail($candidate), $request->user(), (int) $data['class_arm_id'], (bool) ($data['override'] ?? false), $data['override_reason'] ?? null);
+        $classId = isset($data['class_id'])
+            ? (int) $data['class_id']
+            : ClassArm::findOrFail((int) $data['class_arm_id'])->class_id;
+        $pipeline->convert(
+            Candidate::findOrFail($candidate), $request->user(),
+            isset($data['class_arm_id']) ? (int) $data['class_arm_id'] : null,
+            (bool) ($data['override'] ?? false), $data['override_reason'] ?? null,
+            $classId,
+        );
         $credential = $pipeline->takeParentCredential();
         if ($credential) {
             $slip = app(CandidateAccount::class)->parentSlip(

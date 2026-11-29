@@ -30,7 +30,12 @@ class ExamSessionWorkflow
 
         $sectionIds = app(SectionAccess::class)->sectionIds($actor);
 
-        return $query->whereHas('level', fn (Builder $level) => $level->whereIn('section_id', $sectionIds));
+        return $query->where(function (Builder $scope) use ($sectionIds): void {
+            $scope->whereHas('appliedClass.level', fn (Builder $level) => $level->whereIn('section_id', $sectionIds))
+                ->orWhere(function (Builder $legacy) use ($sectionIds): void {
+                    $legacy->whereNull('class_id')->whereHas('level', fn (Builder $level) => $level->whereIn('section_id', $sectionIds));
+                });
+        });
     }
 
     public function assertApplication(User $actor, Application $application): void
@@ -119,7 +124,8 @@ class ExamSessionWorkflow
     {
         $this->assertSession($actor, $session);
         $ids = collect($applicationIds)->map(fn ($id) => (int) $id)->filter()->unique()->values();
-        $applications = $this->scopeApplications(Application::whereIn('id', $ids), $actor)->with('level')->get();
+        $applications = $this->scopeApplications(Application::whereIn('id', $ids), $actor)
+            ->with(['appliedClass.level', 'level'])->get();
         if ($applications->count() !== $ids->count()) {
             abort(404);
         }
@@ -204,8 +210,9 @@ class ExamSessionWorkflow
             throw ValidationException::withMessages(['applications' => 'Only paid applications can be assigned to an exam session.']);
         }
         if (! $actor->can('manage_admissions')) {
-            $application->loadMissing('level');
-            if ($session->section_id === null || (int) $session->section_id !== (int) $application->level?->section_id) {
+            $application->loadMissing(['appliedClass.level', 'level']);
+            $sectionId = $application->appliedClass?->level?->section_id ?? $application->level?->section_id;
+            if ($session->section_id === null || (int) $session->section_id !== (int) $sectionId) {
                 throw ValidationException::withMessages(['session' => "Choose an exam session in the applicant's section."]);
             }
         }
@@ -226,6 +233,7 @@ class ExamSessionWorkflow
             }
             foreach (Application::whereIn('id', $applicationIds)->get() as $application) {
                 try {
+                    $application->loadMissing(['appliedClass', 'level']);
                     Mail::to($application->guardian_email)->send(new ApplicationExamSessionMail(
                         $application->child_first_name,
                         $session->name,
@@ -233,6 +241,7 @@ class ExamSessionWorkflow
                         $session->starts_at->timezone('Africa/Lagos')->format('g:i a'),
                         $session->venue_note,
                         app(ApplicationWorkflow::class)->statusUrl($application),
+                        $application->appliedClass?->name ?? $application->level?->name,
                     ));
                     $application->update(['exam_notified_at' => now(), 'mail_failed_at' => null]);
                 } catch (Throwable $exception) {

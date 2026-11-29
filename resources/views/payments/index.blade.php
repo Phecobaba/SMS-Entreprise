@@ -3,7 +3,6 @@
 <body class="min-h-screen bg-slate-100 p-5 text-slate-900">
 @include('core._shell-start')<main class="mx-auto max-w-5xl space-y-6 rounded-lg bg-white p-7 shadow">
 <h1 class="text-2xl font-bold">Bursar / Payments</h1>
-<form method="post" action="{{ route('payments.rule') }}" class="flex flex-wrap items-end gap-2">@csrf<label>Student/Parent result access rule <select name="result_access_payment_rule" class="block border p-2"><option value="TermInvoicePaid" @selected($paymentRule === 'TermInvoicePaid')>Require paid term tuition invoice</option><option value="None" @selected($paymentRule === 'None')>No payment gate</option></select></label><button class="rounded bg-blue-700 p-2 text-white">Save rule</button></form>
 @if(session('status'))<p class="rounded bg-green-50 p-3">{{ session('status') }}</p>@endif
 @if($errors->any())<div class="rounded bg-red-50 p-3">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 @if(!$onlinePaymentsAvailable)<div class="oak-notice oak-notice-info"><div><strong>Online payment isn't set up yet.</strong><p>Paystack buttons are hidden. Manual bank payments keep working.</p></div></div>@endif

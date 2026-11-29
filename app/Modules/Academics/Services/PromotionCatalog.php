@@ -35,7 +35,7 @@ class PromotionCatalog
 
     public function assertClass(User $actor, int $classId): SchoolClass
     {
-        $class = SchoolClass::with(['level.section', 'department', 'arms'])->findOrFail($classId);
+        $class = SchoolClass::with(['level.section', 'department', 'arms', 'groups'])->findOrFail($classId);
         $section = $class->level?->section;
         if (! $section) {
             throw ValidationException::withMessages(['class' => 'This class must belong to a section before it can be promoted.']);
@@ -49,14 +49,15 @@ class PromotionCatalog
     {
         $this->assertSection($actor, $sectionId);
 
-        return SchoolClass::with(['level.section', 'department', 'arms'])
+        return SchoolClass::with(['level.section', 'department', 'arms', 'groups'])
             ->whereHas('level', fn ($query) => $query->where('section_id', $sectionId))
             ->whereNotNull('position')->orderBy('position')->orderBy('name')->get();
     }
 
     public function sourceArmIds(SchoolClass $class, ?int $armId = null): array
     {
-        $ids = $class->arms->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $ids = ($class->arms->isNotEmpty() ? $class->arms : $class->groups->where('is_whole_class', true))
+            ->pluck('id')->map(fn ($id) => (int) $id)->all();
         if ($armId !== null && ! in_array($armId, $ids, true)) {
             throw ValidationException::withMessages(['arm_id' => 'Choose an arm in the source class.']);
         }
@@ -72,7 +73,7 @@ class PromotionCatalog
             return collect();
         }
 
-        return SchoolClass::with(['level.section', 'department', 'arms'])
+        return SchoolClass::with(['level.section', 'department', 'arms', 'groups'])
             ->whereHas('level', fn ($query) => $query->where('section_id', $source->level->section_id))
             ->where('position', $nextPosition)->orderBy('name')->get();
     }
@@ -108,22 +109,22 @@ class PromotionCatalog
             return null;
         }
 
-        return $destination->arms->first(fn (ClassArm $arm) => strcasecmp($arm->name, $sourceArm->name) === 0)
+        if ($destination->arms->isEmpty()) {
+            return app(ClassPlacement::class)->wholeClassGroup($destination);
+        }
+
+        return $destination->arms->first(fn (ClassArm $arm) => ! $sourceArm->is_whole_class && strcasecmp($arm->name, $sourceArm->name) === 0)
             ?? $destination->arms->sort(fn (ClassArm $a, ClassArm $b) => strnatcasecmp($a->name, $b->name))->first();
     }
 
-    public function assertDestination(User $actor, SchoolClass $source, int $classId, int $armId, bool $single = false): ClassArm
+    public function assertDestination(User $actor, SchoolClass $source, int $classId, ?int $armId, bool $single = false): ClassArm
     {
         $destination = $this->assertClass($actor, $classId);
         if (! $single && ! $this->nextStep($source)->contains('id', $destination->id)) {
             throw ValidationException::withMessages(['destination' => 'Choose the next class in the saved order, or leave the student in the source class.']);
         }
-        $arm = ClassArm::with('schoolClass')->where('class_id', $destination->id)->find($armId);
-        if (! $arm) {
-            throw ValidationException::withMessages(['destination' => 'Choose an arm that belongs to the destination class.']);
-        }
 
-        return $arm;
+        return app(ClassPlacement::class)->resolve($destination, $armId);
     }
 
     public function waitingForArrangement(User $actor): Collection

@@ -6,7 +6,7 @@ Each HTML file is responsive: one file covers 1280px and 390px (single breakpoin
 index, index-closed, apply, apply-nofee, apply-errors, apply-username-taken, apply-closed, apply-status-{awaiting,confirming,registered,expired,closed}, privacy. Links between files are relative for preview; Codex should swap them for routes (/apply, /apply/status, /privacy, /login).
 
 ## Tokens
-Colours: teal #0E4A47, deep teal #0A3836, cream #FBF6EA, cream-2 #F3EAD3, gold #E3B853 (text on cream: #7A5A12), navy #1C2B4D, coral #E07A5F (accent, unused so far). Fonts: Georgia serif headlines, system sans body (no web fonts, for mobile data). Body 17px/1.6; h1 clamp 2 to 3.4rem. Radius 14px. Tap targets 44 to 48px. Page width 1160px, form column 640px.
+Colours: teal #2E4F56, deep teal #2E4F56, cream #FBF6EA, cream-2 #F3EAD3, pale yellow #F5E58A (text on cream: #7A5A12), navy #1C2B4D, coral #E07A5F (accent, unused so far). Fonts: Georgia serif headlines, system sans body (no web fonts, for mobile data). Body 17px/1.6; h1 clamp 2 to 3.4rem. Radius 14px. Tap targets 44 to 48px. Page width 1160px, form column 640px.
 
 ## Motion (Home only; Apply, Status, Privacy have none)
 | Animation | Trigger | Duration, easing | Reduced motion |
@@ -43,3 +43,9 @@ Leadership portraits, names and titles (or hide the section); key admission date
 
 ## Not done
 Sports and Transport blocks, further desktop spacing polish, extra animation ideas (as agreed).
+
+## Round 3
+The Class select on the application form is grouped Early Years (Kindergarten/Creche, Nursery 1 to 3), Primary School (Primary 1 to 6) and Secondary School (JSS 1 to 3, SS 1 to 2). The FAQ no longer mentions SS 3; the Home line "JSS 1 to SS 3" stays.
+
+## Round 2 colour change
+Dark surfaces are now exactly #2E4F56 to match the owner logo. Transparent logos: header uses the mark, footer the full lockup (assets/brand/). Buttons use pale yellow #F5E58A with slate text.

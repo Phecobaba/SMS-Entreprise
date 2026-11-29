@@ -6,6 +6,7 @@ use App\Modules\Admissions\Models\Student;
 use App\Modules\Admissions\Services\RegistrationNumbers;
 use App\Modules\Core\Models\School;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\TenantContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,11 @@ class AssignDemoRegistrationNumber extends Command
             return self::FAILURE;
         }
         $tenant->set($school->id);
+        if (! app(SchoolFeatures::class)->usesRegistrationNumbers()) {
+            $this->info('Registration numbers are turned off for this school. Nothing changed.');
+
+            return self::SUCCESS;
+        }
         $student = Student::whereHas('user', fn ($query) => $query->where('email', 'demo-student@oakfield.test'))->first();
         if (! $student) {
             $this->error('The demo student does not exist.');

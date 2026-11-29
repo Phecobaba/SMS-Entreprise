@@ -12,15 +12,11 @@ class PaymentGatewayController extends Controller
 {
     public function show(Request $request, PaystackCredentials $credentials): View
     {
-        $canManage = $request->user()->can('manage_payment_gateway');
-        abort_unless($canManage || $request->user()->can('manage_payments'), 403);
-
         $callbackUrl = $this->appRouteUrl('payments.verify');
         $webhookUrl = $this->appRouteUrl('payments.webhook');
 
         return view('payments.gateway', [
-            'locked' => ! $canManage,
-            'gateway' => $canManage ? $credentials->state() : null,
+            'gateway' => $credentials->state(),
             'callbackUrl' => $callbackUrl,
             'webhookUrl' => $webhookUrl,
             'gatewayUrlsArePublic' => $this->isPublicHttpsUrl($callbackUrl) && $this->isPublicHttpsUrl($webhookUrl),

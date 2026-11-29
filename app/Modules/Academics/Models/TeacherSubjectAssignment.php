@@ -3,6 +3,7 @@
 namespace App\Modules\Academics\Models;
 
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
+use App\Modules\Core\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -20,5 +21,10 @@ class TeacherSubjectAssignment extends Model
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
     }
 }

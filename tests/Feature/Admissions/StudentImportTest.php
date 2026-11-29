@@ -20,8 +20,10 @@ use App\Modules\Core\Models\AuditLog;
 use App\Modules\Core\Models\Permission;
 use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\School;
+use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\DefaultRoleCatalog;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\Services\TemporaryCredentials;
 use App\Modules\Core\TenantContext;
 use App\Modules\Payments\Models\FeeItem;
@@ -35,6 +37,9 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -68,9 +73,26 @@ class StudentImportTest extends TestCase
         $this->arm = ClassArm::create(['class_id' => $class->id, 'name' => 'Gold']);
         $this->classLabel = 'Primary One';
         app(RegistrationNumbers::class)->settings()->update([
+            'uses_registration_numbers' => true,
             'registration_include_school' => false, 'registration_include_level' => true,
             'registration_school_code' => 'OAK', 'registration_separator' => '-',
         ]);
+    }
+
+    public function test_disabled_registration_numbers_are_omitted_from_the_template_and_ignored_on_import(): void
+    {
+        SchoolSetting::firstOrFail()->update(['uses_registration_numbers' => false]);
+        app(SchoolFeatures::class)->refresh();
+
+        $this->actingAs($this->admin)->get(route('students.imports.template'))
+            ->assertOk()->assertDontSee('registration_number');
+        app(TenantContext::class)->set($this->school->id);
+        $import = app(StudentImportService::class)->check($this->upload($this->csv([
+            ['No Number', $this->classLabel, 'Gold', 'IGNORED-123', 'no.number.import', '', '', '', ''],
+        ])), $this->admin);
+        $this->assertSame(1, $import->ready_count);
+        app(StudentImportService::class)->confirm($import, $this->admin);
+        $this->assertNull(Student::whereHas('user', fn ($query) => $query->where('username', 'no.number.import'))->firstOrFail()->registration_number);
     }
 
     public function test_valid_file_creates_active_students_in_file_order_reuses_parent_and_uses_add_student_invoice_path(): void
@@ -214,6 +236,7 @@ class StudentImportTest extends TestCase
         $existing = Student::create(['user_id' => $existingUser->id, 'class_arm_id' => $this->arm->id, 'registration_number' => 'P1-0900', 'status' => Student::STATUS_ACTIVE, 'admission_date' => today()]);
         StudentRegistrationNumberHistory::create(['student_id' => $existing->id, 'old_number' => null, 'new_number' => 'OLD-0900', 'changed_by' => $this->admin->id, 'changed_at' => now()]);
         $parentUser = User::create(['name' => 'Existing Parent', 'username' => 'existing.parent', 'email' => 'family@example.test', 'password' => 'password']);
+        $parentUser->roles()->attach(Role::where('name', 'Parent')->firstOrFail(), ['school_id' => $this->school->id]);
         $parent = ParentProfile::create(['user_id' => $parentUser->id]);
 
         $duplicate = app(StudentImportService::class)->check($this->upload($this->csv([
@@ -250,23 +273,26 @@ class StudentImportTest extends TestCase
         $this->assertSame(1, $tooMany->error_count);
         $this->assertStringContainsString('current limit is 2', $tooMany->report['errors'][0]['message']);
         $this->actingAs($this->admin)->get(route('students.imports.template'))->assertOk()
-            ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         $template = $this->actingAs($this->admin)->get(route('students.imports.template'))->getContent();
-        $this->assertStringStartsWith("\xEF\xBB\xBF", $template);
-        $this->assertStringContainsString("\r\n", $template);
-        $this->assertStringContainsString(implode(',', StudentImportService::HEADERS), $template);
-        $this->assertStringContainsString('"Primary One",Gold', $template);
+        $this->assertSame(StudentImportService::HEADERS, $this->workbookRow($template, 'Students', 1, count(StudentImportService::HEADERS)));
+        $this->assertSame('Primary One', $this->workbookRow($template, 'Students', 2, count(StudentImportService::HEADERS))[1]);
+        $this->assertSame('Gold', $this->workbookRow($template, 'Students', 2, count(StudentImportService::HEADERS))[2]);
         $this->actingAs($this->admin)->get(route('students.imports.create'))->assertOk()
             ->assertSee('Classes and arms')->assertSee('Primary One')->assertSee('Gold')->assertSee('Copy');
 
         app(TenantContext::class)->set($this->school->id);
         config()->set('student_imports.max_kilobytes', 1);
         $this->actingAs($this->admin)->post(route('students.imports.check'), [
-            'file' => UploadedFile::fake()->create('too-large.csv', 2, 'text/csv'),
+            'file' => UploadedFile::fake()->create('too-large.xlsx', 2, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
         ])->assertSessionHasErrors('file');
         app(TenantContext::class)->set($this->school->id);
-        $badEncoding = app(StudentImportService::class)->check($this->upload("\xFF\xFEbroken"), $this->admin);
-        $this->assertSame('Use a UTF-8 CSV file.', $badEncoding->report['errors'][0]['message']);
+        try {
+            app(StudentImportService::class)->check($this->upload('not an Excel workbook'), $this->admin);
+            $this->fail('A renamed non-Excel file should be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('file', $exception->errors());
+        }
 
         app(TenantContext::class)->set($this->school->id);
         config()->set('student_imports.row_cap', 50);
@@ -463,21 +489,39 @@ class StudentImportTest extends TestCase
 
     private function csv(array $rows): string
     {
-        $stream = fopen('php://temp', 'r+');
-        fwrite($stream, "\xEF\xBB\xBF");
-        fputcsv($stream, StudentImportService::HEADERS, ',', '"', '');
-        foreach ($rows as $row) {
-            fputcsv($stream, $row, ',', '"', '');
+        $book = new Spreadsheet;
+        $sheet = $book->getActiveSheet();
+        $sheet->fromArray(StudentImportService::HEADERS, null, 'A1');
+        foreach (array_values($rows) as $index => $row) {
+            $sheet->fromArray($row, null, 'A'.($index + 2));
         }
-        rewind($stream);
-        $csv = str_replace("\n", "\r\n", stream_get_contents($stream));
-        fclose($stream);
+        $path = tempnam(sys_get_temp_dir(), 'student-xlsx-');
+        (new Xlsx($book))->save($path);
+        $contents = file_get_contents($path);
+        unlink($path);
+        $book->disconnectWorksheets();
 
-        return $csv;
+        return $contents;
     }
 
     private function upload(string $contents): UploadedFile
     {
-        return UploadedFile::fake()->createWithContent('students.csv', $contents);
+        return UploadedFile::fake()->createWithContent('students.xlsx', $contents);
+    }
+
+    private function workbookRow(string $contents, string $sheetName, int $row, int $columns): array
+    {
+        $path = tempnam(sys_get_temp_dir(), 'student-xlsx-');
+        file_put_contents($path, $contents);
+        $book = IOFactory::load($path);
+        $sheet = $book->getSheetByName($sheetName);
+        $values = [];
+        for ($column = 1; $column <= $columns; $column++) {
+            $values[] = $sheet->getCell([$column, $row])->getValue();
+        }
+        $book->disconnectWorksheets();
+        unlink($path);
+
+        return $values;
     }
 }

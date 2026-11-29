@@ -66,9 +66,168 @@ number. Passwords are never stored in this repository.
 
 ## In Progress
 
-_None._
+- None.
 
 ## Completed
+
+- **R2 — Excel workbooks, school grade-sheet format, Subject groups and bulk
+  Move to arm (completed 2026-11-29).** Staff-facing bulk exchange now uses
+  `.xlsx`: signed Result workbooks for assigned Subject/Class pairs and
+  Class-manager pupil sheets, Student import, and CBT question upload. Result
+  workbooks reproduce the school sheet's headings, formulas, widths, fills,
+  frozen pane, protected formula cells and very-hidden signed identity; all
+  imported scores are recalculated and validated server-side. Subjects have
+  optional display groups and order, scoped Heads can bulk-add and copy
+  same-Section class subjects, and Admin/scoped Heads can move up to 200 active
+  pupils between Arms of the same Class. PhpSpreadsheet 5.12 was selected over
+  OpenSpout because the required formulas, validation, protection and
+  very-hidden identity are supported; LibreOffice was unavailable for a second
+  visual-engine check. The final PHP 8.2 suite passed **348 tests / 4,209
+  assertions** in **1,629.71s**; Pint, Composer validation, `git diff --check`
+  and the production Vite build passed. Guarded QA passed its exact-path live
+  proof and covered Admin, Head, Teacher and Bursar access plus Subject-teacher
+  and Class-manager pages at 1280px, 768px and 390px, with no page-wide
+  overflow, clipped school name or effective target below 44px. Generated
+  workbooks reloaded with formulas, `A7` freeze pane, grey header fill,
+  protected sheets, two validations and a very-hidden identity sheet. QA data
+  and temporary scripts were removed, and the persistent development database
+  fingerprint was unchanged. Migration
+  `2026_11_28_000100_add_subject_groups.php` remains pending for the owner.
+  Definition of Done met.
+
+- **R1.1 Arms are optional (completed 2026-11-28).** Classes with no visible
+  Arms now use one hidden whole-class group, preserving the existing non-null
+  placement, Attendance, Result, report-card and promotion foreign keys while
+  never asking staff for or displaying an Arm. Add/edit student, candidate
+  conversion, Excel import and promotion require a matching Arm only when the
+  selected Class has visible Arms. Class managers can take one whole-class
+  roll and use the R1 grid, overview and pupil submission for an arm-less
+  Class; the existing per-Arm workflow is unchanged. One shared label path
+  renders `Class Arm` or `Class`, and the internal group name is suppressed at
+  the model boundary. The final PHP 8.2 suite passed **343 tests / 4,163
+  assertions** in **680.99s**; Pint, `git diff --check` and the production Vite
+  build passed. Guarded QA passed its exact-path live proof and covered Admin,
+  Head, an arm-less Class manager and Bursar at 1280px, 768px and 390px with no
+  overflow, clipped school name, real target below 44px or contrast failure;
+  Bursar received 403. QA data and temporary scripts were removed, and the
+  persistent development database fingerprint was unchanged. Migration
+  `2026_11_27_000200_add_whole_class_groups.php` remains pending for the owner.
+  Definition of Done met.
+
+- **R1 Result entry (completed 2026-11-27).** Each Section now chooses
+  Subject-teacher or Class-manager entry, with Subject teachers as the safe
+  existing-Section default, own-Section Head scope, audit history and a
+  current-Term Result lock. Subject teachers use a class/Subject spreadsheet
+  grid and Excel upload; exact-arm Class managers use Subject grids, a
+  class overview, pupil sheets, per-pupil submission and the complete-pupils
+  convenience. Review follows the Section mode, including selected-pupil
+  approval, return notes and missing-Subject warnings. Blank stays distinct
+  from zero, whole/half marks and component/Subject limits are server-enforced,
+  CBT cells are read-only, totals/percentage/grades are recalculated on the
+  server, and the progressive grid supports down-column Enter, Tab, Excel
+  block paste, unsaved-change warning and no-JavaScript saves. Visible
+  Form-teacher wording is now Class manager; Admin cross-Section Grade-scale
+  copy preserves the source. The PHP 8.2 suite passed **341 tests / 4,144
+  assertions** in **683.01s**; Pint, `git diff --check` and the production Vite
+  build passed. Guarded QA with a 40-pupil class passed at 1280px, 768px and
+  390px for configuration unlocked/locked, both entry modes, grids, retained
+  validation errors, pupil overview/sheet, per-pupil review and Bursar 403,
+  with no page-wide overflow or effective target under 44px. QA data,
+  screenshots and temporary scripts were removed. The persistent development
+  database fingerprint was unchanged. Migration
+  `2026_11_27_000100_add_result_entry_mode_to_sections.php` remains pending for
+  the owner. Definition of Done met.
+
+- **Wave 2B-2 Priority A — Subject teachers, Subjects/Class-subjects, My
+  class report cards and Attendance (completed 2026-11-27).** The accepted
+  Wave 2B-2 page patterns now cover the section-scoped Subject teachers views
+  by teacher and class, protected assignment removal, paginated Subjects and
+  Class-subjects, approved form-class report cards, attendance arm states and
+  the twice-daily roll. Linked-result removal requires the server-enforced
+  acknowledgement; Mark all present fills only unmarked pupils; existing
+  section, lock, noon, not-held and payment-gate rules remain unchanged. The
+  PHP 8.2 suite passed **338 tests / 4,106 assertions**; Pint,
+  `git diff --check`, Blade compilation and the production Vite build passed.
+  Guarded QA at 1280px, 768px and 390px covered Admin, Head, Teacher with and
+  without a form class, linked/no-result removal, Subjects/Class-subjects,
+  approved/empty My class, attendance empty/error/saved/locked/not-held states,
+  no-JavaScript confirmation and Bursar 403s. There was no horizontal overflow,
+  clipped school name, sub-44px target or contrast failure. The QA database and
+  temporary scripts were removed; the persistent development database
+  fingerprint was unchanged during QA. No migration was needed. Definition of
+  Done met.
+
+- **Wave 2B-1b — Results configuration, review, teaching and free-access
+  switch (completed 2026-11-24).** Result configuration now follows the
+  accepted four-step, Section-scoped workspace with a per-Section Subject
+  total, locked in-use configuration, Grade-scale coverage and copying,
+  template component live totals, retirement history and the existing comment
+  modes. One shared percentage service drives grading from any Section total;
+  score entry, CSV, CBT conversion, review and report cards retain their
+  established trust rules. The Admin-only **Allow access without payment**
+  School Profile switch centrally bypasses unpaid Result and Attendance gates,
+  is audited and leaves every invoice, balance and payment unchanged. Date of
+  birth is optional. The PHP 8.2 suite passed **336 tests / 4,088 assertions**;
+  Pint, `git diff --check`, Blade compilation and the production Vite build
+  passed. Guarded QA at 1280px, 768px and 390px covered Admin/Head configuration
+  and review, Teacher workspace/pair/entry, Student and Parent report-card
+  pages, the free-access screen and Bursar 403s with no horizontal overflow,
+  clipped school name or sub-44px semantic target. The QA database and
+  temporary scripts were removed; the persistent development database
+  fingerprint was unchanged during QA. Definition of Done met.
+
+- **Batch 9 — Bursar money-only boundary (completed 2026-11-24).** The
+  existing default Bursar catalog remains limited to Dashboard, Payments/Fee
+  schedule, Parents and Account. Payment gateway now requires
+  `manage_payment_gateway` on its GET route and no longer exposes a Bursar
+  locked state; the Bursar navigation omits it. The notification inbox, bell
+  count and mark-read paths filter the money-only workspace to Payments/Fees
+  links. Direct Bursar requests for gateway, Results/report cards, Academics,
+  CBT, Attendance, Staff and School Profile return 403 while Admin access is
+  unchanged. The PHP 8.2 suite passed **333 tests / 4,064 assertions**; Pint,
+  `git diff --check` and the production Vite build passed. Guarded QA at
+  1280px and 390px verified the complete Bursar menu/More sheet, money-only
+  dashboard, direct-route refusals and Admin gateway with no horizontal
+  overflow. The QA database and temporary files were removed; the persistent
+  development database fingerprint was unchanged. No migration was needed.
+  Definition of Done met.
+
+- **Wave 2A-1 — Students, Add student, Parents and parent picker (completed
+  2026-11-23).** The accepted Wave 2A list/form/record patterns now cover the
+  Student and Parent directories, records, Add student flow and reusable
+  parent picker. Heads have read-only Student access strictly within their
+  assigned Section(s). The PHP 8.2 suite passed 330 tests / 4,014 assertions;
+  guarded QA checks passed at 1280px, 768px and 390px.
+
+- **Build 3 — admission by Class instead of Level (completed 2026-11-21).**
+  Public applications now choose an open Class grouped by Section; applications
+  retain their legacy Level and store a nullable Class, status/admin/candidate/
+  session/email views show the Class with legacy fallback, and conversion is
+  limited to an arm of the applied Class. Entrance exams use Class links, with
+  existing Level links expanded mechanically to all Classes in that Level and
+  unlinked exams retaining school-wide visibility. Admission settings control
+  each Class; SS3 defaults closed and the Level's in-person flag is inherited.
+  The PHP 8.2 suite passed 317 tests / 3,867 assertions; Pint, Vite and
+  `git diff --check` passed. Guarded QA at 1280px and 390px covered Apply,
+  Status, Applications, Candidates, Entrance exams, settings and the closed
+  state with no horizontal overflow; labelled checkboxes retain 44px targets.
+  The persistent development database was not migrated or seeded and its
+  fingerprint was unchanged. Definition of Done met.
+
+- **Batch 7d — parent picker and small UI fixes (completed 2026-11-20).** Added
+  one bounded, no-JavaScript-required family-link picker to Add student, the
+  Student record and the reverse Parent record flow; active Parent-role and
+  same-school checks, duplicate refusal and link/unlink audits are enforced on
+  the server. Phone content now clears the fixed bar and safe area; Applications,
+  Exam sessions and Candidates use narrow card rows; single Parent credentials
+  use the available A4 page; and invoice part links meet the 44px target. The
+  PHP 8.2 suite passed 315 tests / 3,852 assertions; Pint, Vite and
+  `git diff --check` passed. Guarded QA at 1280px and 390px passed name/email
+  search, link/unlink, create-new-parent return, the affected Admissions lists,
+  credential printing, bottom clearance and invoice targets with no horizontal
+  overflow or undersized touched control. QA data and temporary files were
+  removed and the persistent development database fingerprint was unchanged.
+  No migration or schema change was needed. Definition of Done met.
 
 - **Batch 7c — Head role and Head scope alignment (completed 2026-11-16).**
   Separated ordinary “Works in” membership from “Head of” scope, centralised
@@ -1554,7 +1713,28 @@ _None._
   selection limit, refresh restore and both reviews with no overflow or target
   below 44px; the throwaway database, scripts and browser profile were removed.
 
+- **Wave 1A shell and signed-out close-out (completed 2026-11-23)** — the
+  guarded QA launcher's exact-path live proof wait is configurable and defaults
+  to 120 seconds. The proof passed before login, then Admin, Head, Teacher,
+  Bursar, Parent, Student, Candidate, Teacher-Head and Admin-Teacher passed the
+  1280px, 768px and 390px shell matrix, phone More sheet, ticker/reduced-motion,
+  long-school-name, signed-out states and five older pages per role. The exact
+  QA database proof remains mandatory.
+
+- **Wave 1B dashboards and staff patterns (completed 2026-11-23)** — the seven
+  role dashboards, Candidate admission workspace and combined-role dashboard
+  use the accepted Wave 1 hierarchy without changing scoped data or permissions.
+  Combined tabs default by assignment; only Admin/Head have explanatory
+  tooltips. Staff access is restyled, and reusable Blade filter, empty/list,
+  pagination and record-header patterns are applied to Staff HR with name,
+  status, role and Section filters. The browser pass covered 33 dashboard
+  role/viewport combinations plus Staff access and Staff HR states. The PHP 8.2
+  suite passed 327 tests / 3,979 assertions.
+
 ## In Progress
+- Batch 8: one school-wide, Admin-controlled `Use registration numbers`
+  setting that defaults off and suppresses allocation, inputs, searches,
+  exports and presentation without deleting stored numbers.
 - Bug fixes batch 2: implementation and automated verification are complete,
   including bounded 200-row preview queries, handled Paystack failures,
   Teacher draft/submit behavior, readable controls and UTF-8 source checks.
@@ -1909,6 +2089,47 @@ Phase 4 exit criteria are verified below for historical handoff context.
 
 ## Decisions Log
 
+| 2026-11-29 | All staff-facing bulk files are `.xlsx` only. Result, CBT-question and Student-import workbooks share the school's grade-sheet styling; uploads reject other extensions, macro-enabled files, oversized/over-row workbooks and altered hidden Result identities. | Gives staff one familiar file type while keeping server-side validation authoritative. | Owner decisions: R2 |
+| 2026-11-29 | Subject-teacher workbooks contain one assigned Subject/Class pair; Class-manager workbooks contain one protected pupil tab per pupil with server-generated formulas and a very-hidden signed identity sheet. Upload is Preview then Apply, blank cells preserve data, explicit zero is saved, and Submitted/Approved or CBT-fed cells are skipped. | Supports offline entry without trusting names, tab labels or workbook formulas. | Owner decisions: R2 |
+| 2026-11-29 | Subjects may have an optional display-only Group and display order. Heads may add/edit Subjects and Class-subject links only within their assigned Section through `manage_section_subjects`; quick bulk creation and same-Section class copying are previewed, idempotent and audited. | Supports sub-subject setup without changing Result totals or report cards. | Owner decisions: R2 |
+| 2026-11-29 | Admin and scoped Heads may move up to 200 selected active pupils between Arms of the same Class in one audited action. Class-to-Class movement remains the existing single-pupil workflow; a former whole-class manager is not copied to visible Arms. | Makes placement cleanup practical without changing promotion or history rules. | Owner decisions: R2 |
+| 2026-11-29 | Position and Class population remain Arm-scoped. | Preserves the approved report-card ranking and operational roster boundary. | Owner decisions: R2 |
+
+| 2026-11-27 | Arms are optional. A Class has visible Arms only when ordinary Arm rows exist; otherwise forms ask for no Arm and the server uses one hidden whole-class group. An Arm is required for Classes that do have visible Arms and must belong to that Class. | Preserves the existing non-null placement, Attendance and Result foreign keys while making Arm optional in the school-facing model. | Owner decisions: R1.1 |
+| 2026-11-27 | Class and Arm remain separate list columns. One shared label renders `Class Arm` when an Arm exists and only `Class` for a whole-class group. | Prevents the internal group name leaking into screens, CSVs or reports. | Owner decisions: R1.1 |
+| 2026-11-27 | A whole-class group can have a Class manager and is one Attendance roll, Result grid, review population and report-card position scope. Classes with visible Arms retain their existing per-Arm behavior; Subject-teacher assignments remain per Class. | Reuses the existing authorization and locking paths without rewriting working arm-scoped history. | Owner decisions: R1.1 |
+| 2026-11-27 | If visible Arms are later added to a formerly arm-less Class, existing pupils remain in the hidden whole-class group until an Admin moves them; no bulk placement tool is part of R1.1. | Avoids silently moving pupils or changing historic Attendance and Results. | Owner decisions: R1.1 |
+
+| 2026-11-27 | Each Section chooses **Class managers** or **Subject teachers** for Result entry; existing Sections default to Subject teachers. Admin may change any Section, Head only their own, every change is audited, and the setting locks once the current Term has a Result in that Section. | Preserves today's workflow until explicitly changed while preventing mixed entry ownership during a live Term. | Owner decisions: R1 Result entry |
+| 2026-11-27 | Visible **Form teacher** wording becomes **Class manager** everywhere; the existing route, permission, `form_teacher_user_id` column and backend class names stay unchanged. | Changes the school-facing term without a risky internal rename or a new role. | Owner decisions: R1 Result entry |
+| 2026-11-27 | Subject-teacher Sections submit and review per Subject; Class-manager Sections enter every Subject for the exact managed arm, submit/review per pupil, and derive pupil status from the existing per-pupil/per-Subject Result rows. Blank is not zero, blank warnings require confirmation but do not block, and approved rows remain locked. | Uses the existing Result row status and locking model while supporting both school workflows. | Owner decisions: R1 Result entry |
+| 2026-11-27 | Score grids accept whole and half marks only, enforce each component maximum and the Section Subject total on the server, recalculate totals/grades on the server, and keep CBT-fed component cells read-only. Vanilla JavaScript supplies navigation, paste and live display; no-JavaScript save remains supported. | Makes fast phone entry a progressive enhancement without weakening validation or CBT ownership. | Owner decisions: R1 Result entry |
+| 2026-11-27 | Admin may copy a Grade scale, including its bands and remarks, to another Section without changing the source. No Grade scale is seeded. Excel class-sheet exchange, the new/annual report cards, Subject groups and signatures remain deferred to R2. | Enables safe setup reuse while keeping R1 bounded to the approved scope. | Owner decisions: R1 Result entry |
+| 2026-11-24 | Each Section owns one Result subject total. A template's selected components must add up to it, and the total locks once any Result uses configuration from that Section. Existing Sections are backfilled from an active template total where available, otherwise 100; no stored Result or score changes. | Supports Sections whose subjects are not naturally marked out of 100 while preserving historical scores. | Owner decisions: Wave 2B-1b |
+| 2026-11-24 | Removing a subject teacher assignment with linked Results requires the explicit `confirm_results` acknowledgement on the server; removal without linked Results uses a plain confirmation. Existing Results remain stored and unchanged, but the removed teacher loses assignment-based access to them. Both confirmation panels work without JavaScript through their fragment targets. | Makes the real access consequence and the destructive intent explicit without deleting academic history. | Owner decisions: Wave 2B-2 Priority A |
+| 2026-11-24 | Subject-teacher management remains Admin school-wide and Head within assigned Section(s); forged Section, Class, Subject or Teacher identifiers are refused and Teachers do not receive the page. One teacher covers a class/subject pair across all arms. | Preserves the established section boundary and one-teacher-per-pair rule. | Owner decisions: Wave 2B-2 Priority A |
+| 2026-11-24 | Subjects and Class-subjects retain their existing ownership, reference guards and Head permissions. My class continues to expose only the exact form teacher's arm and approved compiled cards; waiting rows are added only if they can be derived with bounded tenant-scoped queries. | Applies the new presentation without weakening existing data or access rules. | Owner decisions: Wave 2B-2 Priority A |
+| 2026-11-24 | Twice-daily attendance rules remain unchanged: exact form teacher or section-scoped attendance manager, today-only marking, per-session lock/not-held rules, noon opening for Afternoon except managers, and payment-gated portal visibility. The roll offers only Present and Absent in the redesigned control; Mark all present fills only unmarked pupils and never overwrites an existing choice. | Keeps the accepted trust rules while applying the Priority A roll interaction. | Owner decisions: Wave 2B-2 Priority A |
+| 2026-11-24 | The visible academic label is **Subject teachers**, with **Add a subject teacher** and **Remove from this class** action wording. Existing route names, permission names and backend class names remain unchanged; Homework Assignments are unrelated and unchanged. | Avoids a broad internal rename while matching the accepted user-facing vocabulary. | Owner decisions: Wave 2B-2 Priority A |
+| 2026-11-24 | Result grading always uses one shared 0–100 percentage calculation: subject score divided by that Section's subject total, multiplied by 100. The same percentage drives grades, averages, overall percentage, position and remarks; fixed-total assumptions are removed. | Keeps every display and workflow consistent for subject totals such as 100 or 1,500. | Owner decisions: Wave 2B-1b |
+| 2026-11-24 | **Allow access without payment** is one school-wide, Admin-only switch in School Profile, default off. When on it bypasses every unpaid-fee feature restriction while leaving invoices, balances, payment actions and finance reporting unchanged; changes are audited without money or secrets and the Admin dashboard shows a banner. | Gives the school a temporary access policy without mutating financial records or creating per-pupil exceptions. | Owner decisions: Wave 2B-1b |
+| 2026-11-24 | Results review, report cards and Result configuration remain Admin/Head workspaces, with Heads restricted to their own Section(s); Bursars receive no Results access. | Preserves the established academic responsibility boundary and Batch 9 money-only Bursar boundary. | Owner decisions: Wave 2B-1b |
+| 2026-11-24 | Student date of birth is optional. | Matches the nullable Student schema and permits enrolment when the date is not available. | Owner decisions: Wave 2B-1b |
+| 2026-11-24 | **The Bursar workspace is money-only:** the default Bursar keeps Dashboard, Payments, Invoices/Receipts/Fee schedule and related money actions, school-wide read-only Parents, Account, and money notifications. Payment gateway requires `manage_payment_gateway` on every route and is Admin-only; a Bursar receives 403 rather than a locked settings page. Academic/settings navigation, dashboard content, notifications and direct URLs remain unavailable. | Enforces the responsibility boundary at routes and data queries instead of relying on hidden links, without changing Admin access. | Owner decisions: Batch 9 |
+
+| 2026-11-23 | **Wave 2A-1 Students and Parents:** Heads receive only `view_students`, with every list, filter, search and record lookup restricted to their assigned Section(s). Their phone bar is Home, Results, Attendance and Students; they do not gain create, edit, import or disable powers. Student and Parent pages use the accepted Wave 2A list/record/form patterns. The Student list separates Section, Class and Arm; the Add student form separates names and placement fields and uses the existing optional-parent rule. Parent searches use name or email only, are server-side, require two characters and return at most 20 active Parent accounts. No parent phone is shown because no parent phone field exists. | Applies the accepted Wave 2A information hierarchy without widening account-management authority or inventing unsupported parent contact data. | Owner decisions: Wave 2A-1 |
+
+| 2026-11-22 | **Wave 1B dashboards and staff patterns:** dashboards keep their existing scoped information while the accepted Wave 1 hierarchy, balanced quick actions and explicit empty states are applied. Attendance spells out Morning and Afternoon. Only Admin and Head retain explanatory tooltips. Combined dashboards render Teaching, Head, Admin in that order and below 820px default to Teaching only when an assignment exists, then Head, then Admin. Parent payment gating and Candidate admission/exam flows are unchanged. Staff access is presentation-only. Reusable Blade partials provide the query-string filter bar, empty/list/pagination and record header patterns; this wave applies them only to Staff HR. | Completes the accepted Wave 1 visual system without widening permissions, routes or business behavior. | Owner decisions: Wave 1B |
+| 2026-11-22 | **Wave 1A shell and navigation:** the accepted Wave 1 tokens (`#2E4F56`, `#243F45`, `#F8F295`, `#F5E58A`, `#C77B3F`, `#9A5A22`, `#FFF7D6`, `#FBF8EF`) drive the shared shell and components. The transparent mark/name brand may wrap to three lines; desktop/tablet groups are semantic and current-page groups open; phone bars are role-specific and omit unavailable routes. Notifications are bell-only, Registration numbers follows its school switch, and Candidate has no Account link. For combined staff accounts, the highest-scope workspace owns duplicate destinations (Admin review, then Head review, then Teaching), so Results never silently opens Teaching for an Admin. | Applies the accepted Wave 1 shell without changing permissions or inventing missing routes; the named Wave 2A notes are absent, so the prompt's explicit Addendum decisions are authoritative. | Owner decisions: Wave 1A |
+
+| 2026-11-22 | **Registration numbers are optional school-wide:** `Use registration numbers` is an Admin-only School Profile switch, defaults off and is off for Oakfield. Off suppresses allocation, fields, lookup, menus, CSV columns and printed display without deleting stored current/history values; re-enabling restores display and leaves pupils without numbers blank. Staff identify pupils by name, class/arm and existing username. Invoice and receipt numbers are unrelated and unchanged. | Oakfield does not use pupil registration numbers, while preserving the existing implementation for schools that later enable it. | Owner decisions: Batch 8 |
+
+| 2026-11-21 | **Public admission is Class-based:** the public form groups open Classes by Section; applications store a nullable Class while retaining the legacy Level; old applications show the Level without guessing a Class. Entrance exams link to Classes, existing Level links expand to every Class in that Level, and an unlinked exam remains school-wide. The Level's assessed-in-person flag is inherited. Conversion is limited to an arm of the applied Class. Admission switches default on except SS3. | Uses the concrete Class staff and applicants recognise while preserving legacy application and exam data. | Owner decisions: Public admissions Build 3 |
+
+| 2026-11-20 | **Family linking uses bounded search:** Parent selection searches active Parent accounts by the parent data the schema stores (name and email), requires two characters and returns at most 20 name/email matches; the reverse Parent record flow searches pupils the same way. A no-match state offers the existing create-Parent-with-child flow. | Replaces the empty/hidden long-dropdown experience without adding profile fields or a JavaScript dependency. | Owner decisions: Batch 7d |
+| 2026-11-20 | **Family-link authority stays on the existing `manage_parent_accounts` permission:** School Admin can link and unlink school-scoped Parent/pupil records and every change is audited; Heads remain Section-scoped read-only because the prompt directs the current permission to be retained when Step 0 differs from the proposed Admin-and-Head rule. Duplicate links are refused. | Preserves the already shipped Parents-directory trust boundary while fixing its search and Student-record entry points. | Owner decisions: Batch 7d |
+| 2026-11-20 | **Batch 7d phone/print targets:** signed-in content clears the fixed phone bar plus the device safe area; Admissions tabs scroll only within their row and growing tables use phone cards; Parent credentials expand within one A4 page; invoice part links use a 44px target. | Removes clipping and covered content without redesigning the affected screens. | Owner decisions: Batch 7d |
+
 | 2026-11-15 | **Head identity is synchronized:** Head scope and the Head role always go together through one shared service; removing the last scope removes the role. | Prevents role-only or scope-only leadership access regardless of which screen makes the assignment. | Owner decisions: Batch 7c |
 | 2026-11-15 | **Head naming and scope:** the leadership role is displayed simply as Head, while each Section keeps its own configurable title; Head scope is separate from ordinary “Works in” membership, and Director/Proprietor continue to use Admin. | Lets teaching membership span Sections without widening leadership access and leaves Admin/view-all behavior unchanged. | Owner decisions: Batch 7c |
 | 2026-11-15 | **Staff access and repair:** the base-role selector never offers or removes Head, “Works in” and “Head of” are separate groups, and a dry-run-first repair grants missing Head roles for existing scopes while only reporting role-without-scope accounts. | Makes the ordinary account editor safe for multi-role staff and provides an auditable one-time consistency repair. | Owner decisions: Batch 7c |
@@ -1966,8 +2187,8 @@ Phase 4 exit criteria are verified below for historical handoff context.
 | 2026-11-04 | **Phase 6D-1:** an Admin may disable or re-enable staff sign-in without a reason; self-disable and disabling/exiting the last active Admin are refused. Disable and immediate, non-future Staff HR exit revoke all database sessions and remember tokens. Re-enable restores sign-in only. Every action stores the actor name/role snapshot. The Admin-only `view_activity_log` page is newest-first, 25 per page, shows Africa/Lagos time, actor, module and plain description, supports date/module/person filters, renders older missing snapshots as “Unknown user”, and provides no export, retention or deletion. | Makes account shutdown immediate and auditable while preventing school lockout and keeping employment state distinct from sign-in state. | Owner decisions: Phase 6D-1 |
 | 2026-11-04 | Dependency security updates use the smallest version bumps within the current Composer constraints. The platform remains pinned to PHP 8.2.0, and `composer audit` must be clean before go-live. | Removes known advisories without widening the runtime or framework upgrade scope. | Owner decision: Composer advisory fixes |
 | 2026-11-04 | Registration numbers are composed in fixed School / Section / Level / Year / Number order from any selected non-number parts; Number is always last. Separators are hyphen, slash, dot or none; padding is 3–6 and may grow; Year is the 2- or 4-digit Africa/Lagos calendar year at issue. School codes are 2–6 alphanumeric characters and Section/Level codes 1–6, upper-case and required when their part is active. Section codes are unique school-wide; Level codes are unique within Section, or school-wide when Section is absent. Issued and historical numbers never change or become reusable. The three movement policies and their lock remain; a policy has no effect without Section/Level. Next number may not be at or below the highest issued sequence. | Replaces fallback prefixes with one preview/allocation composition rule while preserving the existing school-wide or per-prefix transaction-locked counters and full-number uniqueness. Current consumers safely support every designed separator and the 2-digit year, so no option is dropped. | Owner decisions: Registration number format |
-| 2026-11-04 | The owner-authorised Demo Student without a registration number, its login and only its dependent demo rows are deleted from the development database. No real pupil may exist without a registration number, so no unnumbered-pupil CSV fallback is designed. | Makes current registration number the sole safe pupil identity for Teacher score CSV without introducing name/internal-ID matching. | Owner decisions: Teacher pair-scoped score CSV |
-| 2026-11-04 | Teacher score CSV identity is the current registration number; Subject/Class and current Term come from the route/page. The name column is reference-only. Line one must exactly name the pair and Term without IDs. A mismatch is refused, all validation is all-or-nothing, completely blank score rows are skipped, partial score rows are errors, and pupils omitted from the file remain untouched. | Prevents stale/wrong-context uploads and preserves the existing assignment, component-maximum and Result-lock rules through preview and apply. | Owner decisions: Teacher pair-scoped score CSV |
+| 2026-11-04 | **Superseded 2026-11-22:** The owner-authorised Demo Student without a registration number, its login and only its dependent demo rows are deleted from the development database. The later Batch 8 school-wide switch permits real pupils without numbers while the switch is off. | Preserves the historical cleanup decision while pointing to the newer optional-number policy. | Owner decisions: Teacher pair-scoped score CSV; Batch 8 |
+| 2026-11-04 | **Superseded in part 2026-11-22:** Teacher score CSV identity is the current registration number when the school uses numbers; while the Batch 8 switch is off it uses the pupil username. Subject/Class and current Term still come from the route/page; validation remains all-or-nothing and blank rows remain skipped. | Keeps the safe pair-bound importer usable without exposing a hidden identifier. | Owner decisions: Teacher pair-scoped score CSV; Batch 8 |
 | 2026-11-03 | The Teacher Results workspace is current-Term only: every persistent teaching assignment is one **Subject · Class** pair covering all arms and all active pupils in that Class; there is no pupil-level elective filter. A form teacher separately sees approved compiled cards only for each exact arm assigned to them. Admin and Head workspaces retain their existing Section-scoped queues. | Matches the approved Teacher information architecture while keeping every selector and route derived from authenticated assignments. | Owner decisions: Teacher Results screens |
 | 2026-11-03 | The proposed registration-number CSV workflow is not shipped yet. The existing importer accepts raw student/subject/term/component IDs, applies without a preview, and has no pair-bound generated roster; the dev database also has one pupil without a number. Teacher access to that legacy importer is server-refused while individual current-Term entry remains available. | The design explicitly requires the CSV path to be withheld when safe registration-number resolution, preview and complete roster numbering cannot be confirmed. | Owner decisions and backend verification: Teacher Results screens |
 | 2026-11-03 | Principal and Proprietor report-card comments independently use either the existing Section/Term single default or reusable Section/type whole-number average ranges; typed pupil text always wins. Range lookup rounds the approved-subject average half-up, permits gaps and returns no range comment when no range or no approved Result matches. Admin configures Proprietor ranges and a school-wide printed title; Heads configure Principal ranges only in their Section. | Adds controlled automatic wording without changing class-teacher comments or rewriting stored personalized comments. Range edits intentionally affect existing non-personalized cards just as default-comment edits do. | Owner decisions: report-card comment modes and summary switches |
@@ -2018,7 +2239,7 @@ Phase 4 exit criteria are verified below for historical handoff context.
 | 2026-10-26 | A subject-teacher assignment may be replaced in one reviewed save. The preview names the count of entered Results affected; removal/replacement never deletes those Results and every change is audited with previous/new teacher IDs. | Resolves the former remove-and-save-first open question and keeps historical marks independent of current teaching authorization. | Owner testing fixes |
 | 2026-10-25 | Result templates, grade bands and assessment components may be edited or deleted by `manage_result_settings` only until a Result uses them; used configuration is locked and a new template is created for later Terms. Component deletion also requires no template reference, and band changes must preserve a gap-free, non-overlapping scale. **Superseded in part by the 2026-10-26 whole-number Grade scale decision above.** | Preserves the configuration that produced historical scores and the live grade-band subject remarks while allowing correction before use. | Owner result-configuration and form-teacher fix task |
 | 2026-10-25 | One additive `DefaultRoleCatalog` defines real and demo defaults for School Admin, Principal, Teacher, Bursar, Student and Parent. Student/Parent portal access remains profile-driven with no permissions. Existing-role migration adds missing defaults and removes nothing; role rank/assignability waits for Batch 6. | Prevents demo-only staff access and gives Batch 6 one reusable role list without prematurely defining delegation hierarchy. | Owner role-provisioning task |
-| 2026-10-24 | Paystack credentials resolve from encrypted per-school saved keys first and matching environment keys second. `manage_payment_gateway` is Admin-only; Bursars see a locked state. An unreadable saved secret disables online payment and shows the Admin “The saved keys can't be read. Please enter them again.” while payers receive only the ordinary not-set-up message. | Keeps one credential source for initialize, verify and webhook HMAC, prevents silent fallback after an application-key change, and never exposes a secret. | Batch 5 part 4 implementation |
+| 2026-10-24 | Paystack credentials resolve from encrypted per-school saved keys first and matching environment keys second. `manage_payment_gateway` is Admin-only; Bursars see a locked state. An unreadable saved secret disables online payment and shows the Admin “The saved keys can't be read. Please enter them again.” while payers receive only the ordinary not-set-up message. **The Bursar locked-state sentence is superseded by the 2026-11-24 money-only boundary decision; the credential resolution and recovery rules remain current.** | Keeps one credential source for initialize, verify and webhook HMAC, prevents silent fallback after an application-key change, and never exposes a secret. | Batch 5 part 4 implementation |
 | 2026-10-23 | A Bursar may add a signed Invoice adjustment only with a required reason and audit entry, never reducing the total to zero or below settled plus open part-payments. A term Invoice with a settled part-payment cannot be voided, with no override. While any linked part-payment is open, direct payment of the whole remaining parent Invoice is blocked server-side; only the linked open part may be paid until every part is settled or voided. | Keeps corrections auditable, preserves settled money, and prevents concurrent whole-plus-part collection from overpaying a term Invoice. | Owner decision for Batch 5 part 3 |
 | 2026-10-23 | Reuse `manage_fee_schedule` as the invoicing permission for Invoice detail, linked part-payment creation/void, adjustments and whole-Invoice void; keep `manage_payments` for collecting money and `approve_payments` for maker/checker decisions. Store lifecycle history in existing `audit_logs` rather than a second history table. | Preserves the existing Admin/Bursar responsibility split without adding an overlapping permission or duplicate audit source. | Batch 5 part 3 implementation |
 | 2026-10-23 | Tests use SQLite in-memory only and fail fast otherwise. Browser/manual QA uses a separate gitignored throwaway SQLite file such as `database/qa.sqlite`, which is deleted after the check; QA must never refresh or seed `database/database.sqlite`. | The persistent local database was replaced by Subject-screen QA fixture data (school ID 9 and two QA users). The exact runner was not recoverable, but allowing QA to share the dev file was the contamination path. | Local environment diagnosis and recovery task |

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admissions\Services;
 
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Admissions\Mail\ApplicationStatusMail;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Models\ApplicationPaymentAttempt;
@@ -44,6 +45,13 @@ class ApplicationWorkflow
         if (! ($settings->admissions_open ?? true)) {
             throw ValidationException::withMessages(['application' => 'Admissions are closed.']);
         }
+
+        $class = SchoolClass::with('level.section')->where('admission_open', true)
+            ->whereHas('level.section')->find($data['class_id'] ?? 0);
+        if (! $class) {
+            throw ValidationException::withMessages(['class_id' => 'Choose a Class that is open for admission.']);
+        }
+        $data['applied_level_id'] = $class->academic_level_id;
 
         $username = app(UsernameRules::class)->normalize($data['username']);
         if ($error = app(UsernameRules::class)->formatError($username)) {
@@ -333,7 +341,11 @@ class ApplicationWorkflow
     private function sendStatusMail(Application $application, string $kind): void
     {
         try {
-            Mail::to($application->guardian_email)->send(new ApplicationStatusMail($kind, $application->public_reference, $this->statusUrl($application)));
+            $application->loadMissing(['appliedClass', 'level']);
+            Mail::to($application->guardian_email)->send(new ApplicationStatusMail(
+                $kind, $application->public_reference, $this->statusUrl($application),
+                $application->appliedClass?->name ?? $application->level?->name,
+            ));
             $application->update([$kind === 'registered' ? 'confirmation_email_sent_at' : 'submission_email_sent_at' => now(), 'mail_failed_at' => null]);
         } catch (Throwable $exception) {
             $application->update(['mail_failed_at' => now()]);

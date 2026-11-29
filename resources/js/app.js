@@ -5,6 +5,20 @@ const oakSheets = () => {
 };
 
 document.addEventListener('click', (event) => {
+    const sidebarOpen = event.target.closest('[data-sidebar-open]');
+    if (sidebarOpen) {
+        document.body.setAttribute('data-sidebar-open', '');
+        sidebarOpen.setAttribute('aria-expanded', 'true');
+        document.querySelector('[data-sidebar-close]')?.focus();
+        return;
+    }
+    const sidebarClose = event.target.closest('[data-sidebar-close]');
+    if (sidebarClose) {
+        document.body.removeAttribute('data-sidebar-open');
+        document.querySelector('[data-sidebar-open]')?.setAttribute('aria-expanded', 'false');
+        document.querySelector('[data-sidebar-open]')?.focus();
+        return;
+    }
     const tooltip = event.target.closest('[data-oak-tooltip-trigger]');
     if (tooltip) {
         const wrapper = tooltip.closest('[data-oak-tooltip]');
@@ -104,6 +118,8 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+        document.body.removeAttribute('data-sidebar-open');
+        document.querySelector('[data-sidebar-open]')?.setAttribute('aria-expanded', 'false');
         oakSheets();
         document.querySelectorAll('[data-oak-tooltip][data-open]').forEach((item) => {
             item.removeAttribute('data-open');
@@ -118,6 +134,7 @@ const startTicker = (ticker) => {
     const items = [...ticker.querySelectorAll('.oak-ticker-track > a')];
     const phoneItem = ticker.querySelector('[data-ticker-static]');
     const pause = ticker.querySelector('[data-ticker-pause]');
+    const pauseLabel = pause?.querySelector('[data-ticker-pause-label]');
     let index = 0;
     let timer = null;
 
@@ -140,12 +157,28 @@ const startTicker = (ticker) => {
         const paused = pause.getAttribute('aria-pressed') !== 'true';
         pause.setAttribute('aria-pressed', String(paused));
         pause.setAttribute('aria-label', paused ? 'Resume moving notifications' : 'Pause moving notifications');
+        if (pauseLabel) pauseLabel.textContent = paused ? 'Play' : 'Pause';
         ticker.toggleAttribute('data-paused', paused);
         paused ? stop() : start();
     });
     ticker.addEventListener('focusin', stop);
     ticker.addEventListener('focusout', () => { if (pause?.getAttribute('aria-pressed') !== 'true') start(); });
     start();
+};
+
+const bootGuestForms = () => {
+    document.querySelectorAll('[data-auth-form]').forEach((form) => {
+        if (form.dataset.ready) return;
+        form.dataset.ready = 'true';
+        form.addEventListener('submit', () => {
+            const button = form.querySelector('[type="submit"]');
+            if (!button || button.disabled) return;
+            button.disabled = true;
+            button.setAttribute('aria-busy', 'true');
+            const label = button.querySelector('[data-submit-label]');
+            if (label) label.textContent = button.dataset.loadingLabel || 'Please wait';
+        });
+    });
 };
 
 const bootAssignmentForms = () => {
@@ -254,12 +287,142 @@ const bootRoleDashboardTabs = () => {
     });
 };
 
+const bootSheetOpeners = () => {
+    document.querySelectorAll('[data-open-sheet]').forEach((opener) => {
+        if (opener.dataset.sheetReady) return;
+        opener.dataset.sheetReady = 'true';
+        opener.addEventListener('click', (event) => {
+            event.preventDefault();
+            const sheet = document.getElementById(opener.dataset.openSheet);
+            if (!sheet) return;
+            sheet._oakReturnFocus = opener;
+            sheet.setAttribute('data-open', '');
+            sheet.querySelector('button, a, input, select, textarea')?.focus();
+        });
+    });
+};
+
+const bootPriorityAAcademics = () => {
+    document.querySelectorAll('[data-confirm-results]').forEach((checkbox) => {
+        if (checkbox.dataset.ready) return;
+        checkbox.dataset.ready = 'true';
+        const button = checkbox.closest('form')?.querySelector('[data-confirm-results-button]');
+        const update = () => { if (button) button.disabled = !checkbox.checked; };
+        checkbox.addEventListener('change', update);
+        update();
+    });
+
+    document.querySelectorAll('[data-attendance-roll]').forEach((form) => {
+        if (form.dataset.ready) return;
+        form.dataset.ready = 'true';
+        const radios = [...form.querySelectorAll('.b2-marks input[type="radio"]')];
+        const update = () => {
+            const checked = radios.filter((radio) => radio.checked);
+            const present = checked.filter((radio) => radio.value === 'Present').length;
+            const absent = checked.filter((radio) => radio.value === 'Absent').length;
+            const pupils = new Set(radios.map((radio) => radio.name)).size;
+            const set = (selector, value) => { const node = form.querySelector(selector); if (node) node.textContent = String(value); };
+            set('[data-attendance-present]', present);
+            set('[data-attendance-absent]', absent);
+            set('[data-attendance-unmarked]', Math.max(0, pupils - checked.length));
+        };
+        radios.forEach((radio) => radio.addEventListener('change', update));
+        update();
+    });
+};
+
+const bootResultScoreGrids = () => {
+    document.querySelectorAll('[data-score-grid]').forEach((grid) => {
+        if (grid.dataset.ready) return;
+        grid.dataset.ready = 'true';
+        const form = grid.closest('form');
+        let dirty = false;
+        const bands = JSON.parse(grid.dataset.bands || '[]');
+        const subjectTotal = Number(grid.dataset.subjectTotal || 100);
+        const grade = (value) => {
+            const percentage = subjectTotal > 0 ? Math.round((value / subjectTotal) * 100) : 0;
+            return bands.find((band) => percentage >= band.min && percentage <= band.max)?.grade || '';
+        };
+        const updateRow = (row) => {
+            const inputs = [...row.querySelectorAll('input[data-max]')];
+            let entered = 0;
+            let total = 0;
+            inputs.forEach((input) => {
+                const raw = input.value.trim();
+                if (raw === '') { input.classList.remove('bad'); return; }
+                entered += 1;
+                const value = Number(raw);
+                const bad = !/^\d+(?:\.5)?$/.test(raw) || value < 0 || value > Number(input.dataset.max);
+                input.classList.toggle('bad', bad);
+                input.setAttribute('aria-invalid', bad ? 'true' : 'false');
+                if (!Number.isNaN(value)) total += value;
+            });
+            const summary = row.querySelector('.sum');
+            const totalCell = row.querySelector('.tot');
+            const gradeCell = row.querySelector('.gr');
+            if (summary) summary.textContent = entered ? `Total ${total}` : 'Not entered';
+            if (totalCell) totalCell.textContent = entered ? String(total) : '';
+            if (gradeCell) gradeCell.textContent = entered ? grade(total) : '';
+        };
+        const updateCount = () => {
+            const rows = [...grid.querySelectorAll('[data-score-row]')];
+            const entered = rows.filter((row) => [...row.querySelectorAll('input[data-max]')].some((input) => input.value.trim() !== '')).length;
+            const count = form?.querySelector('[data-score-count]');
+            if (count) count.textContent = String(entered);
+        };
+        grid.addEventListener('input', (event) => {
+            if (!(event.target instanceof HTMLInputElement)) return;
+            dirty = true; updateRow(event.target.closest('[data-score-row]')); updateCount();
+        });
+        grid.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
+            event.preventDefault();
+            const row = event.target.closest('[data-score-row]');
+            const rows = [...grid.querySelectorAll('[data-score-row]')];
+            const column = [...row.querySelectorAll('input[data-max]')].indexOf(event.target);
+            for (let index = rows.indexOf(row) + 1; index < rows.length; index += 1) {
+                const next = rows[index].querySelectorAll('input[data-max]')[column];
+                if (next && !next.readOnly && !next.disabled) { next.focus(); break; }
+            }
+        });
+        grid.addEventListener('paste', (event) => {
+            if (!(event.target instanceof HTMLInputElement)) return;
+            const text = event.clipboardData?.getData('text') || '';
+            if (!text.includes('\t') && !text.includes('\n')) return;
+            event.preventDefault();
+            const rows = [...grid.querySelectorAll('[data-score-row]')];
+            let rowIndex = rows.indexOf(event.target.closest('[data-score-row]'));
+            const startInputs = [...rows[rowIndex].querySelectorAll('input[data-max]')];
+            const columnIndex = startInputs.indexOf(event.target);
+            text.replace(/\r/g, '').trimEnd().split('\n').forEach((line) => {
+                const row = rows[rowIndex++]; if (!row) return;
+                const inputs = [...row.querySelectorAll('input[data-max]')];
+                let targetColumn = columnIndex;
+                line.split('\t').forEach((value) => {
+                    while (inputs[targetColumn]?.readOnly || inputs[targetColumn]?.disabled) targetColumn += 1;
+                    if (inputs[targetColumn]) inputs[targetColumn].value = value.trim();
+                    targetColumn += 1;
+                });
+                updateRow(row);
+            });
+            dirty = true; updateCount();
+        });
+        form?.addEventListener('submit', () => { dirty = false; });
+        window.addEventListener('beforeunload', (event) => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
+        grid.querySelectorAll('[data-score-row]').forEach(updateRow); updateCount();
+    });
+};
+
 const bootOakUi = () => {
     document.querySelectorAll('[data-ticker]').forEach(startTicker);
     bootAssignmentForms();
     bootResultSectionForms();
     bootHeadPickers();
     bootRoleDashboardTabs();
+    bootGuestForms();
+    bootSheetOpeners();
+    bootPriorityAAcademics();
+    bootResultScoreGrids();
 };
 document.addEventListener('DOMContentLoaded', bootOakUi);
 document.addEventListener('livewire:navigated', bootOakUi);

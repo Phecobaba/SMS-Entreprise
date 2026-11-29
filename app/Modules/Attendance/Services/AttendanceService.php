@@ -18,12 +18,19 @@ use App\Modules\Core\Services\AuditRecorder;
 use App\Modules\Payments\Services\ResultPaymentAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 class AttendanceService
 {
+    public function recentForStudent(int $studentId): Collection
+    {
+        return AttendanceRecord::where('student_id', $studentId)
+            ->latest('date')->orderByDesc('session')->limit(6)->get();
+    }
+
     public function recordCountForArms(array $armIds): int
     {
         return $armIds === [] ? 0 : AttendanceRecord::whereIn('class_arm_id', $armIds)->count();
@@ -199,10 +206,12 @@ class AttendanceService
         $notHeld = $sectionId && AttendanceSessionNotHeld::where('section_id', $sectionId)
             ->whereDate('date', $date)->where('session', $session)->exists();
 
-        return compact('arm', 'date', 'session', 'roster', 'records', 'morningRecords', 'notHeld');
+        $states = $this->armSessionStates(collect([$arm]), $date, [$arm->id => $roster->count()])[$arm->id];
+
+        return compact('arm', 'date', 'session', 'roster', 'records', 'morningRecords', 'notHeld', 'states');
     }
 
-    public function markDay(int $armId, string $date, string $session, array $statuses, User $actor): void
+    public function markDay(int $armId, string $date, string $session, array $statuses, User $actor, bool $markAllPresent = false): void
     {
         $this->assertSession($session);
         $arm = ClassArm::with('schoolClass.level')->findOrFail($armId);
@@ -218,6 +227,13 @@ class AttendanceService
             throw ValidationException::withMessages(['attendance' => 'This class arm has no enrolled students.']);
         }
         $studentIds = $roster->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+        if ($markAllPresent) {
+            foreach ($studentIds as $studentId) {
+                if (! array_key_exists($studentId, $statuses)) {
+                    $statuses[$studentId] = 'Present';
+                }
+            }
+        }
         $postedIds = array_map('intval', array_keys($statuses));
         sort($postedIds);
         if ($studentIds !== $postedIds) {
@@ -251,6 +267,37 @@ class AttendanceService
             AttendanceAlert::where('class_arm_id', $armId)->whereDate('date', $date)
                 ->where('session', $session)->update(['resolved' => true]);
         });
+    }
+
+    public function armSessionStates(Collection $arms, string $date, array|Collection $counts): array
+    {
+        $armIds = $arms->pluck('id');
+        $records = AttendanceRecord::whereIn('class_arm_id', $armIds)->whereDate('date', $date)
+            ->selectRaw("class_arm_id, coalesce(session, 'Morning') as attendance_session, count(distinct student_id) as marked_count, max(locked) as is_locked")
+            ->groupBy('class_arm_id', 'attendance_session')->get()
+            ->keyBy(fn ($row): string => $row->class_arm_id.'|'.$row->attendance_session);
+        $sectionIds = $arms->pluck('schoolClass.level.section_id')->filter()->unique();
+        $notHeld = AttendanceSessionNotHeld::whereIn('section_id', $sectionIds)->whereDate('date', $date)->get()
+            ->keyBy(fn ($row): string => $row->section_id.'|'.$row->session);
+
+        return $arms->mapWithKeys(function (ClassArm $arm) use ($records, $notHeld, $counts): array {
+            $sectionId = $arm->schoolClass?->level?->section_id;
+            $expected = (int) ($counts[$arm->id] ?? 0);
+            $states = collect(self::SESSIONS)->mapWithKeys(function (string $session) use ($arm, $sectionId, $notHeld, $records, $expected): array {
+                if ($notHeld->has($sectionId.'|'.$session)) {
+                    return [$session => ['label' => 'Not held', 'locked' => false]];
+                }
+                $row = $records->get($arm->id.'|'.$session);
+                $marked = (int) ($row?->marked_count ?? 0);
+
+                return [$session => [
+                    'label' => $expected > 0 && $marked >= $expected ? 'Marked' : 'Not marked',
+                    'locked' => (bool) ($row?->is_locked ?? false),
+                ]];
+            })->all();
+
+            return [$arm->id => $states];
+        })->all();
     }
 
     public function defaultSession(): string

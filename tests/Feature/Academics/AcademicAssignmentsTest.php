@@ -131,15 +131,61 @@ class AcademicAssignmentsTest extends TestCase
 
         $service = app(AcademicAssignmentManager::class);
         $preview = $service->previewTeacher($f['head'], $f['primary']->id, $f['teacher']->id, []);
-        $applied = $service->applyTeacher($f['head'], $f['primary']->id, $f['teacher']->id, []);
-        $this->assertSame($preview['removed'], $applied['removed']);
-        $this->assertSame(1, $applied['removed']);
+        $this->actingAs($f['head'])->delete(route('academics.teacher-assignments.destroy', $assignment), [
+            'section_id' => $f['primary']->id,
+        ])->assertSessionHasErrors('confirm_results');
+        $this->assertDatabaseHas('teacher_subject_assignments', ['id' => $assignment->id]);
+        $this->delete(route('academics.teacher-assignments.destroy', $assignment), [
+            'section_id' => $f['primary']->id, 'confirm_results' => '1',
+        ])->assertRedirect();
         $this->assertDatabaseMissing('teacher_subject_assignments', ['id' => $assignment->id]);
         $this->assertDatabaseHas('results', ['id' => $result->id, 'student_id' => $student->id]);
         $this->assertSame(1, $preview['affected_results']);
+        $this->tenant($f);
         $audit = AuditLog::where('action', 'teacher_subject_assignment_changed')->firstOrFail();
         $this->assertSame([$f['teacher']->id], $audit->metadata['previous_user_ids']);
         $this->assertNull($audit->metadata['new_user_id']);
+
+        ClassSubject::create(['class_id' => $f['primaryClass']->id, 'subject_id' => $f['english']->id]);
+        $unused = TeacherSubjectAssignment::create(['user_id' => $f['teacher']->id, 'class_id' => $f['primaryClass']->id, 'subject_id' => $f['english']->id]);
+        $this->flushSession();
+        $this->actingAs($f['head']);
+        $this->delete(route('academics.teacher-assignments.destroy', $unused), [
+            'section_id' => $f['primary']->id,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('teacher_subject_assignments', ['id' => $unused->id]);
+    }
+
+    public function test_direct_subject_teacher_actions_reject_wrong_pairs_outside_scope_and_non_managers(): void
+    {
+        $f = $this->fixture();
+        $bursar = User::create(['name' => 'Bursar', 'email' => 'assignment-bursar@example.test', 'password' => 'password-long', 'status' => 'active']);
+        $bursar->roles()->attach(Role::create(['name' => 'Bursar']));
+
+        $this->actingAs($f['teacher'])->get(route('academics.teacher-assignments.index'))->assertForbidden();
+        $this->actingAs($bursar)->get(route('academics.teacher-assignments.index'))->assertForbidden();
+        $this->get(route('academics.setup'))->assertForbidden();
+        $this->get(route('attendance.index'))->assertForbidden();
+
+        $this->actingAs($f['head'])->post(route('academics.teacher-assignments.store'), [
+            'section_id' => $f['primary']->id, 'class_id' => $f['primaryClass']->id,
+            'subject_id' => $f['english']->id, 'teacher_id' => $f['teacher']->id,
+        ])->assertSessionHasErrors('subject_id');
+        $this->post(route('academics.teacher-assignments.store'), [
+            'section_id' => $f['secondary']->id, 'class_id' => $f['secondaryClass']->id,
+            'subject_id' => $f['secondaryMath']->id, 'teacher_id' => $f['teacher']->id,
+        ])->assertForbidden();
+
+        $this->actingAs($f['admin'])->post(route('academics.teacher-assignments.store'), [
+            'section_id' => $f['primary']->id, 'class_id' => $f['primaryClass']->id,
+            'subject_id' => $f['math']->id, 'teacher_id' => $f['teacher']->id,
+        ])->assertRedirect();
+        $this->post(route('academics.teacher-assignments.store'), [
+            'section_id' => $f['primary']->id, 'class_id' => $f['primaryClass']->id,
+            'subject_id' => $f['math']->id, 'teacher_id' => $f['teacher']->id,
+        ])->assertRedirect();
+        $this->tenant($f);
+        $this->assertSame(1, TeacherSubjectAssignment::where('class_id', $f['primaryClass']->id)->where('subject_id', $f['math']->id)->count());
     }
 
     public function test_section_teacher_rules_reject_outside_inactive_and_non_teachers_accept_dual_section_teacher_and_audit_replacement(): void
@@ -195,6 +241,40 @@ class AcademicAssignmentsTest extends TestCase
         $this->post(route('academics.teacher-assignments.review'), [
             'section_id' => $f['secondary']->id, 'mode' => 'class', 'class_id' => $f['secondaryClass']->id,
             'teachers' => [$f['secondaryMath']->id => $dual->id],
+        ])->assertForbidden();
+    }
+
+    public function test_head_bulk_subject_setup_and_class_copy_are_scoped_idempotent_and_audited(): void
+    {
+        $f = $this->fixture();
+        $bulk = ['section_id' => $f['primary']->id, 'group_label' => 'Sciences', 'names' => "Basic Science\nMathematics\nBasic Science"];
+
+        $this->actingAs($f['head'])->post(route('academics.subjects.bulk.preview'), $bulk)
+            ->assertRedirect()->assertSessionHas('subject_bulk_preview');
+        $this->post(route('academics.subjects.bulk.apply'), $bulk)->assertRedirect();
+        $this->assertDatabaseHas('subjects', ['section_id' => $f['primary']->id, 'name' => 'Basic Science', 'group_label' => 'Sciences']);
+        $this->post(route('academics.subjects.bulk.apply'), $bulk)->assertRedirect();
+        $this->tenant($f);
+        $this->assertSame(1, Subject::where('section_id', $f['primary']->id)->where('name', 'Basic Science')->count());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'subjects_bulk_created', 'user_id' => $f['head']->id]);
+
+        $this->post(route('academics.subjects.bulk.preview'), [
+            'section_id' => $f['secondary']->id, 'names' => 'Forged Subject',
+        ])->assertForbidden();
+
+        $copy = ['source_class_id' => $f['primaryClass']->id, 'target_class_id' => $f['primaryTwo']->id];
+        $this->post(route('academics.class-subjects.copy.preview'), $copy)
+            ->assertRedirect()->assertSessionHas('class_subject_copy_preview');
+        $this->post(route('academics.class-subjects.copy.apply'), $copy)->assertRedirect();
+        $this->assertDatabaseHas('class_subjects', ['class_id' => $f['primaryTwo']->id, 'subject_id' => $f['math']->id]);
+        $this->assertDatabaseMissing('teacher_subject_assignments', ['class_id' => $f['primaryTwo']->id]);
+        $this->post(route('academics.class-subjects.copy.apply'), $copy)->assertRedirect();
+        $this->tenant($f);
+        $this->assertSame(1, ClassSubject::where('class_id', $f['primaryTwo']->id)->where('subject_id', $f['math']->id)->count());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'class_subjects_copied', 'user_id' => $f['head']->id]);
+
+        $this->post(route('academics.class-subjects.copy.apply'), [
+            'source_class_id' => $f['primaryClass']->id, 'target_class_id' => $f['secondaryClass']->id,
         ])->assertForbidden();
     }
 

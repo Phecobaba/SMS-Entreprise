@@ -12,7 +12,7 @@ class ApplicationStatusMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public function __construct(public readonly string $kind, public readonly string $reference, public readonly string $statusUrl) {}
+    public function __construct(public readonly string $kind, public readonly string $reference, public readonly string $statusUrl, public readonly ?string $classLabel = null) {}
 
     public function envelope(): Envelope
     {

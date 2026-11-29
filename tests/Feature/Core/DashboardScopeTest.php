@@ -195,6 +195,15 @@ class DashboardScopeTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/\b(?:truncate|text-ellipsis|whitespace-nowrap)\b/', $header[0] ?? '');
     }
 
+    public function test_dashboard_explanatory_tooltips_are_limited_to_admin_and_head(): void
+    {
+        $f = $this->fixture();
+
+        $this->actingAs($f['admin'])->get(route('dashboard'))->assertOk()->assertSee('oak-tooltip', false);
+        $this->actingAs($f['head'])->get(route('dashboard'))->assertOk()->assertSee('oak-tooltip', false);
+        $this->actingAs($f['teacher'])->get(route('dashboard'))->assertOk()->assertDontSee('oak-tooltip', false);
+    }
+
     private function fixture(): array
     {
         $school = School::create(['name' => 'Oakfield']);

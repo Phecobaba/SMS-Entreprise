@@ -100,6 +100,71 @@ class ParentDirectoryTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'parent_child_linked', 'actor_name' => $f['admin']->name]);
     }
 
+    public function test_family_picker_is_bounded_and_returns_only_active_parent_users(): void
+    {
+        $f = $this->fixture();
+        app(TenantContext::class)->set($f['school']->id);
+        for ($index = 0; $index < 22; $index++) {
+            $user = $this->user('Matching Parent '.$index, 'Parent');
+            ParentProfile::create(['user_id' => $user->id]);
+        }
+        $disabled = $this->user('Matching Disabled Parent', 'Parent');
+        $disabled->update(['status' => User::STATUS_DISABLED]);
+        ParentProfile::create(['user_id' => $disabled->id]);
+        $nonParent = $this->user('Matching Teacher', 'Teacher');
+        ParentProfile::create(['user_id' => $nonParent->id]);
+
+        $directory = app(ParentDirectory::class);
+        $this->assertCount(0, $directory->parentChoices('M'));
+        $choices = $directory->parentChoices('matching');
+        $this->assertCount(20, $choices);
+        $this->assertTrue($choices->every(fn (ParentProfile $parent): bool => $parent->user->status === User::STATUS_ACTIVE
+            && $parent->user->roles->contains('name', 'Parent')));
+        $this->actingAs($f['admin'])->get(route('students.create', ['parent_search' => 'Matching Parent 1']))
+            ->assertOk()->assertSee('Matching Parent 1')->assertSee('Create a new parent');
+    }
+
+    public function test_student_parent_linking_is_tenant_scoped_rejects_invalid_links_and_is_audited(): void
+    {
+        $f = $this->fixture();
+        app(TenantContext::class)->set($f['school']->id);
+        $newParentUser = $this->user('New Active Parent', 'Parent');
+        $newParent = ParentProfile::create(['user_id' => $newParentUser->id]);
+        $nonParent = ParentProfile::create(['user_id' => $f['teacher']->id]);
+
+        $this->actingAs($f['teacher'])->post(route('students.parents.store', $f['secondaryStudent']), [
+            'parent_id' => $newParent->id,
+        ])->assertForbidden();
+        $this->actingAs($f['admin'])->post(route('students.parents.store', $f['primaryStudent']), [
+            'parent_id' => $f['primaryParent']->id,
+        ])->assertSessionHasErrors('parent_id');
+        $this->post(route('students.parents.store', $f['secondaryStudent']), [
+            'parent_id' => $nonParent->id,
+        ])->assertNotFound();
+
+        $this->post(route('students.parents.store', $f['secondaryStudent']), [
+            'parent_id' => $newParent->id,
+        ])->assertRedirect(route('students.show', $f['secondaryStudent']));
+        app(TenantContext::class)->set($f['school']->id);
+        $this->assertDatabaseHas('parent_student', ['parent_id' => $newParent->id, 'student_id' => $f['secondaryStudent']->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'parent_child_linked', 'actor_name' => $f['admin']->name]);
+
+        $this->delete(route('students.parents.destroy', [$f['secondaryStudent'], $newParent]))
+            ->assertRedirect();
+        app(TenantContext::class)->set($f['school']->id);
+        $this->assertDatabaseMissing('parent_student', ['parent_id' => $newParent->id, 'student_id' => $f['secondaryStudent']->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'parent_child_unlinked', 'actor_name' => $f['admin']->name]);
+
+        $otherSchool = School::create(['name' => 'Other Directory School']);
+        app(TenantContext::class)->set($otherSchool->id);
+        app(DefaultRoleCatalog::class)->provision();
+        $foreignParent = ParentProfile::create(['user_id' => $this->user('Foreign Parent', 'Parent')->id]);
+        app(TenantContext::class)->set($f['school']->id);
+        $this->actingAs($f['admin'])->post(route('students.parents.store', $f['secondaryStudent']), [
+            'parent_id' => $foreignParent->id,
+        ])->assertNotFound();
+    }
+
     public function test_email_is_unique_and_fee_statuses_use_bulk_balance_logic(): void
     {
         $f = $this->fixture();
@@ -107,7 +172,7 @@ class ParentDirectoryTest extends TestCase
             'email' => $f['secondaryParent']->user->email,
         ])->assertSessionHasErrors('email');
 
-        $this->get(route('parents.index'))->assertOk()->assertSee('Owing');
+        $this->get(route('parents.index'))->assertOk()->assertSee('Primary Parent');
         $this->get(route('parents.show', $f['primaryParent']))->assertOk()
             ->assertSee('Owing')->assertSee('1,000.00 outstanding');
 
@@ -153,7 +218,7 @@ class ParentDirectoryTest extends TestCase
         $this->assertSame($existing->getStatusCode(), $missing->getStatusCode());
         $this->assertSame($existing->headers->get('Location'), $missing->headers->get('Location'));
         $this->get(route('password.request.confirmation'))->assertOk()
-            ->assertSee('If an account matches, a reset link has been sent.')
+            ->assertSee('If the details match an account, we will send a reset link.')
             ->assertDontSee('ask the school office');
     }
 

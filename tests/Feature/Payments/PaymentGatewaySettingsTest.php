@@ -32,7 +32,7 @@ class PaymentGatewaySettingsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_secret_is_write_only_password_is_required_admins_are_notified_and_bursar_is_locked(): void
+    public function test_secret_is_write_only_password_is_required_admins_are_notified_and_bursar_is_forbidden(): void
     {
         $f = $this->fixture();
         $secret = 'sk_test_secretvalue1234';
@@ -68,8 +68,7 @@ class PaymentGatewaySettingsTest extends TestCase
         }
 
         $this->actingAs($f['bursar'])->get(route('payments.gateway.show'))
-            ->assertOk()->assertSee('Only an Admin can change the payment gateway')
-            ->assertDontSee('pk_test_publicvalue1234')->assertDontSee('1234');
+            ->assertForbidden();
         $this->actingAs($f['bursar'])->post(route('payments.gateway.store'), [
             'public_key' => 'pk_live_publicvalue5678',
             'secret_key' => 'sk_live_secretvalue5678',

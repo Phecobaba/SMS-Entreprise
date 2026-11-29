@@ -5,12 +5,14 @@ namespace App\Modules\Admissions\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Admissions\Models\StudentImport;
 use App\Modules\Admissions\Services\StudentImportService;
+use App\Modules\Core\Services\SchoolExcel;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 
 class StudentImportController extends Controller
 {
@@ -23,28 +25,34 @@ class StudentImportController extends Controller
             'rowCap' => $imports->effectiveRowCap(), 'maxKilobytes' => (int) config('student_imports.max_kilobytes', 1024)]);
     }
 
-    public function template(StudentImportService $imports): Response
+    public function template(StudentImportService $imports, SchoolExcel $excel): Response
     {
         Gate::authorize('create_students');
         $example = $imports->classOptions()[0] ?? null;
-        $stream = fopen('php://temp', 'r+');
-        fwrite($stream, "\xEF\xBB\xBF");
-        fputcsv($stream, StudentImportService::HEADERS, ',', '"', '');
+        $headers = $imports->headers();
+        $book = $excel->workbook();
+        $sheet = $book->getActiveSheet();
+        $sheet->setTitle('Students');
+        $sheet->fromArray($headers, null, 'A1');
         if ($example !== null) {
-            fputcsv($stream, ['Example Student', $example['class'], $example['arm'], '', 'example.student', 'student@example.test', 'Example Parent', 'example.parent', 'parent@example.test'], ',', '"', '');
+            $sample = ['full_name' => 'Example Student', 'class' => $example['class'], 'arm' => $example['arm'],
+                'registration_number' => '', 'username' => 'example.student', 'email' => 'student@example.test',
+                'parent_name' => 'Example Parent', 'parent_username' => 'example.parent', 'parent_email' => 'parent@example.test'];
+            $sheet->fromArray(array_map(fn (string $header) => $excel->safeText($sample[$header]), $headers), null, 'A2');
         }
-        rewind($stream);
-        $csv = str_replace("\n", "\r\n", stream_get_contents($stream));
-        fclose($stream);
+        $last = Coordinate::stringFromColumnIndex(count($headers));
+        $excel->styleTable($sheet, 'A1:'.$last.max(2, $sheet->getHighestDataRow()));
+        $excel->addInstructions($book, ['Keep the headings unchanged.', 'Use a class and arm from the list shown on the import page.', 'Delete the example row before adding pupils.']);
+        $download = $excel->download($book, 'oakfield-student-import.xlsx');
 
-        return response($csv, 200, ['Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="oakfield-student-import.csv"', 'Cache-Control' => 'no-store']);
+        return response($download['contents'], 200, ['Content-Type' => SchoolExcel::MIME,
+            'Content-Disposition' => 'attachment; filename="'.$download['filename'].'"', 'Cache-Control' => 'no-store']);
     }
 
     public function check(Request $request, StudentImportService $imports): RedirectResponse
     {
         Gate::authorize('create_students');
-        $data = $request->validate(['file' => ['required', 'file', 'mimes:csv,txt', 'max:'.(int) config('student_imports.max_kilobytes', 1024)]]);
+        $data = $request->validate(['file' => ['required', 'file', 'extensions:xlsx', 'max:'.(int) config('student_imports.max_kilobytes', 1024)]]);
         $import = $imports->check($data['file'], $request->user());
 
         return redirect()->route('students.imports.show', $import);

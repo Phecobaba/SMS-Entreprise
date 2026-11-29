@@ -48,7 +48,7 @@ class CbtReleaseAndScoringTest extends TestCase
         }
         $role->permissions()->attach($permissions);
         $admin->roles()->attach($role);
-        $section = Section::create(['name' => 'Secondary School', 'head_title' => 'Principal']);
+        $section = Section::create(['name' => 'Secondary School', 'head_title' => 'Principal', 'result_subject_total' => 70]);
         $level = AcademicLevel::create(['section_id' => $section->id, 'name' => 'Secondary']);
         $class = SchoolClass::create(['academic_level_id' => $level->id, 'name' => 'JSS 1']);
         $arm = ClassArm::create(['class_id' => $class->id, 'name' => 'A']);

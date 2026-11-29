@@ -12,13 +12,16 @@ use App\Modules\Core\Services\AuditRecorder;
 use App\Modules\Payments\Services\PaymentLedger;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class ParentDirectory
 {
     private array $armIdsByActor = [];
 
-    public function index(User $actor, string $search = ''): LengthAwarePaginator
+    public function index(User $actor, string $search = '', string $status = 'all'): LengthAwarePaginator
     {
         $query = ParentProfile::with(['user', 'students.user', 'students.classArm.schoolClass.level.section'])
             ->withCount('students');
@@ -30,6 +33,11 @@ class ParentDirectory
                     ->orWhere('username', 'like', $like)->orWhere('email', 'like', $like))
                     ->orWhereHas('students.user', fn (Builder $user) => $user->where('name', 'like', $like));
             });
+        }
+        if ($status === 'never') {
+            $query->whereHas('user', fn (Builder $user) => $user->whereNull('last_signed_in_at'));
+        } elseif ($status === 'unconfirmed') {
+            $query->whereHas('user', fn (Builder $user) => $user->whereNull('email_verified_at'));
         }
 
         $parents = $query->orderBy('id')->paginate(20)->withQueryString();
@@ -43,6 +51,26 @@ class ParentDirectory
         });
 
         return $parents;
+    }
+
+    public function accountCounts(User $actor, string $search = ''): array
+    {
+        $base = ParentProfile::query();
+        $this->scopeParents($base, $actor);
+        if ($search !== '') {
+            $base->where(function (Builder $part) use ($search): void {
+                $like = '%'.$search.'%';
+                $part->whereHas('user', fn (Builder $user) => $user->where('name', 'like', $like)
+                    ->orWhere('username', 'like', $like)->orWhere('email', 'like', $like))
+                    ->orWhereHas('students.user', fn (Builder $user) => $user->where('name', 'like', $like));
+            });
+        }
+
+        return [
+            'all' => (clone $base)->count(),
+            'never' => (clone $base)->whereHas('user', fn (Builder $user) => $user->whereNull('last_signed_in_at'))->count(),
+            'unconfirmed' => (clone $base)->whereHas('user', fn (Builder $user) => $user->whereNull('email_verified_at'))->count(),
+        ];
     }
 
     public function find(User $actor, int $parentId): ParentProfile
@@ -62,14 +90,42 @@ class ParentDirectory
         return $parent;
     }
 
-    public function studentChoices(User $actor, string $search): mixed
+    public function parentChoices(string $search): Collection
     {
-        if ($search === '') {
+        $search = trim($search);
+        if (mb_strlen($search) < 2) {
+            return collect();
+        }
+
+        return ParentProfile::with('user')
+            ->whereHas('user', function (Builder $user) use ($search): void {
+                $like = '%'.$search.'%';
+                $user->where('status', User::STATUS_ACTIVE)
+                    ->whereHas('roles', fn (Builder $roles) => $roles->where('name', 'Parent'))
+                    ->where(fn (Builder $match) => $match->where('name', 'like', $like)
+                        ->orWhere('email', 'like', $like));
+            })
+            ->orderBy('id')->limit(20)->get();
+    }
+
+    public function activeParent(int $parentId): ParentProfile
+    {
+        return ParentProfile::with('user')->whereHas('user', fn (Builder $user) => $user
+            ->where('status', User::STATUS_ACTIVE)
+            ->whereHas('roles', fn (Builder $roles) => $roles->where('name', 'Parent')))
+            ->findOrFail($parentId);
+    }
+
+    public function studentChoices(User $actor, string $search): Collection
+    {
+        $search = trim($search);
+        if (mb_strlen($search) < 2) {
             return collect();
         }
         $query = Student::with(['user', 'classArm.schoolClass.level.section'])
             ->whereHas('user', fn (Builder $user) => $user->where('name', 'like', '%'.$search.'%')
-                ->orWhere('username', 'like', '%'.$search.'%'));
+                ->orWhere('username', 'like', '%'.$search.'%')
+                ->orWhere('email', 'like', '%'.$search.'%'));
         $this->scopeStudents($query, $actor);
 
         return $query->orderBy('id')->limit(20)->get();
@@ -77,8 +133,14 @@ class ParentDirectory
 
     public function link(ParentProfile $parent, Student $student, User $actor): void
     {
+        Gate::forUser($actor)->authorize('manage_parent_accounts');
+        $parent = $this->activeParent($parent->id);
+        $student = Student::findOrFail($student->id);
         $this->find($actor, $parent->id);
         $this->assertStudentVisible($actor, $student);
+        if (ParentStudent::where('parent_id', $parent->id)->where('student_id', $student->id)->exists()) {
+            throw ValidationException::withMessages(['parent_id' => 'This parent is already linked to this student.']);
+        }
         DB::transaction(function () use ($parent, $student, $actor): void {
             app(AssignmentService::class)->linkWard($parent->user_id, $student->id);
             app(AuditRecorder::class)->record($actor, 'parent_child_linked', $parent, ['student_id' => $student->id], 'Accounts');
@@ -87,6 +149,9 @@ class ParentDirectory
 
     public function unlink(ParentProfile $parent, Student $student, User $actor): void
     {
+        Gate::forUser($actor)->authorize('manage_parent_accounts');
+        $parent = $this->activeParent($parent->id);
+        $student = Student::findOrFail($student->id);
         $this->find($actor, $parent->id);
         $this->assertStudentVisible($actor, $student);
         DB::transaction(function () use ($parent, $student, $actor): void {

@@ -4,8 +4,10 @@ namespace App\Modules\Notifications\Services;
 
 use App\Modules\Assignments\Services\ParentAccountDirectory;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\AppNavigation;
 use App\Modules\Notifications\Models\Notification;
 use App\Modules\Notifications\Models\NotificationLog;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -66,17 +68,17 @@ class InAppNotifications
 
     public function inbox(User $user)
     {
-        return Notification::where('user_id', $user->id)->latest()->paginate(20);
+        return $this->visibleTo($user)->latest()->paginate(20);
     }
 
     public function unreadCount(User $user): int
     {
-        return Notification::where('user_id', $user->id)->whereNull('read_at')->count();
+        return $this->visibleTo($user)->whereNull('read_at')->count();
     }
 
     public function latestUnread(User $user, int $limit = 5)
     {
-        return Notification::where('user_id', $user->id)
+        return $this->visibleTo($user)
             ->whereNull('read_at')
             ->latest()
             ->limit(min(max($limit, 1), 5))
@@ -85,12 +87,26 @@ class InAppNotifications
 
     public function markRead(int $notificationId, User $user): void
     {
-        Notification::whereKey($notificationId)->where('user_id', $user->id)->firstOrFail()
+        $this->visibleTo($user)->whereKey($notificationId)->firstOrFail()
             ->update(['read_at' => now()]);
     }
 
     public function markAllRead(User $user): void
     {
-        Notification::where('user_id', $user->id)->whereNull('read_at')->update(['read_at' => now()]);
+        $this->visibleTo($user)->whereNull('read_at')->update(['read_at' => now()]);
+    }
+
+    private function visibleTo(User $user): Builder
+    {
+        $query = Notification::query()->where('user_id', $user->id);
+
+        if (app(AppNavigation::class)->staffKind($user) === 'bursar') {
+            $query->where(function (Builder $links): void {
+                $links->where('url', 'like', '/payments%')
+                    ->orWhere('url', 'like', '/fees%');
+            });
+        }
+
+        return $query;
     }
 }

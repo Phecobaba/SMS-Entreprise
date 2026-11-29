@@ -108,10 +108,32 @@ class AttendanceSessionsTest extends TestCase
         $this->assertTrue(AttendanceRecord::where('session', 'Afternoon')->get()->every(fn ($row) => ! $row->locked));
     }
 
+    public function test_mark_all_present_fills_only_unmarked_pupils(): void
+    {
+        $f = $this->fixture();
+        CarbonImmutable::setTestNow('2026-10-19 10:00:00 Africa/Lagos');
+        $date = '2026-10-19';
+
+        $this->actingAs($f['teacher'])->post(route('attendance.mark', $f['armA']->id), [
+            'date' => $date,
+            'session' => 'Morning',
+            'statuses' => [$f['students'][0]->id => 'Absent'],
+            'mark_all_present' => '1',
+        ])->assertSessionHasNoErrors();
+
+        $this->tenant($f);
+        $this->assertDatabaseHas('attendance_records', [
+            'student_id' => $f['students'][0]->id, 'session' => 'Morning', 'status' => 'Absent',
+        ]);
+        $this->assertDatabaseHas('attendance_records', [
+            'student_id' => $f['students'][1]->id, 'session' => 'Morning', 'status' => 'Present',
+        ]);
+    }
+
     public function test_legacy_rows_count_twice_and_exclusions_produce_the_session_percentage(): void
     {
         $f = $this->fixture();
-        SchoolSetting::create(['result_access_payment_rule' => 'None']);
+        SchoolSetting::create(['result_access_payment_rule' => 'TermInvoicePaid', 'allow_access_without_payment' => true]);
         $student = $f['students'][0];
         $this->record($student, $f['armA'], '2026-10-12', null, 'Present', $f['teacher']);
         $summary = app(AttendanceService::class)->portalSummary($student->id, $student->user);
@@ -216,7 +238,7 @@ class AttendanceSessionsTest extends TestCase
     public function test_portal_summary_uses_only_the_latest_thirty_school_days(): void
     {
         $f = $this->fixture();
-        SchoolSetting::create(['result_access_payment_rule' => 'None']);
+        SchoolSetting::create(['result_access_payment_rule' => 'TermInvoicePaid', 'allow_access_without_payment' => true]);
         $student = $f['students'][0];
         $date = CarbonImmutable::parse('2026-10-16');
         $created = [];

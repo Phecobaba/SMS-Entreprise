@@ -1,3 +1,7 @@
+@if(app(\App\Modules\Core\Services\SchoolFeatures::class)->allowsAccessWithoutPayment())
+<div class="oak-notice oak-notice-warning" role="status"><x-icon name="info-circle" /><div><strong>Access without payment is on.</strong><p>Pupils and parents can open Results and Attendance while fees remain payable.</p></div></div>
+@endif
+
 @if($overview['show_section_switcher'])
 <div class="ad-scope"><div class="ad-switch" aria-label="Section">
     <a class="ad-seg" href="{{ route('dashboard', ['section' => 'all']) }}" aria-current="{{ $overview['selected_section_id'] ? 'false' : 'true' }}" wire:navigate>All</a>

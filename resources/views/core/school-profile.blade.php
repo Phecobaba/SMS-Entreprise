@@ -9,7 +9,7 @@
 <body class="min-h-screen bg-slate-100 text-slate-900">
 @include('core._shell-start')
     <main class="mx-auto max-w-3xl px-4 py-8">
-        <a wire:navigate href="{{ route('dashboard') }}" class="text-sm text-blue-700 underline">Back to dashboard</a>
+        <a wire:navigate href="{{ route('dashboard') }}" class="inline-flex min-h-11 items-center text-sm text-blue-700 underline">Back to dashboard</a>
         <h1 class="mt-2 text-3xl font-semibold">School profile</h1>
         <p class="mt-2 text-slate-600">These details appear on the public landing page. The school name is {{ $school->name }}.</p>
 
@@ -25,19 +25,19 @@
             @csrf
             @method('PUT')
             <label class="sm:col-span-2">Motto
-                <input name="motto" maxlength="160" value="{{ old('motto', $settings->motto) }}" class="mt-1 w-full rounded border p-2">
+                <input name="motto" maxlength="160" value="{{ old('motto', $settings->motto) }}" class="mt-1 min-h-11 w-full rounded border p-2">
             </label>
             <label class="sm:col-span-2">About the school
                 <textarea name="about_text" rows="5" maxlength="3000" class="mt-1 w-full rounded border p-2">{{ old('about_text', $settings->about_text) }}</textarea>
             </label>
             <label>Email
-                <input type="email" name="contact_email" value="{{ old('contact_email', $settings->contact_email) }}" class="mt-1 w-full rounded border p-2">
+                <input type="email" name="contact_email" value="{{ old('contact_email', $settings->contact_email) }}" class="mt-1 min-h-11 w-full rounded border p-2">
             </label>
             <label>Phone
-                <input name="contact_phone" maxlength="40" value="{{ old('contact_phone', $settings->contact_phone) }}" class="mt-1 w-full rounded border p-2">
+                <input name="contact_phone" maxlength="40" value="{{ old('contact_phone', $settings->contact_phone) }}" class="mt-1 min-h-11 w-full rounded border p-2">
             </label>
             <label class="sm:col-span-2">Address
-                <input name="address" maxlength="255" value="{{ old('address', $settings->address) }}" class="mt-1 w-full rounded border p-2">
+                <input name="address" maxlength="255" value="{{ old('address', $settings->address) }}" class="mt-1 min-h-11 w-full rounded border p-2">
             </label>
             <label>Primary color
                 <input type="color" name="primary_color" value="{{ old('primary_color', $settings->primary_color ?: '#2E4F56') }}" class="mt-1 h-11 w-full rounded border p-1">
@@ -46,11 +46,21 @@
                 <input type="color" name="secondary_color" value="{{ old('secondary_color', $settings->secondary_color ?: '#F5E58A') }}" class="mt-1 h-11 w-full rounded border p-1">
             </label>
             <label class="sm:col-span-2">Admissions form link
-                <input name="admissions_form_target" maxlength="255" value="{{ old('admissions_form_target', $settings->admissions_form_target) }}" placeholder="/admissions/register or https://example.com/apply" class="mt-1 w-full rounded border p-2">
+                <input name="admissions_form_target" maxlength="255" value="{{ old('admissions_form_target', $settings->admissions_form_target) }}" placeholder="/admissions/register or https://example.com/apply" class="mt-1 min-h-11 w-full rounded border p-2">
                 <span class="mt-1 block text-sm text-slate-600">Use a path on this site or a secure HTTPS address. Leave blank until the form is ready.</span>
             </label>
+            <label class="sm:col-span-2 flex min-h-11 items-center gap-3 rounded border p-3">
+                <input type="hidden" name="uses_registration_numbers" value="0">
+                <input type="checkbox" name="uses_registration_numbers" value="1" @checked(old('uses_registration_numbers', $settings->uses_registration_numbers)) class="h-5 w-5">
+                <span><strong class="block">Use registration numbers</strong><small class="text-slate-600">When off, pupil numbers are neither issued nor shown. Stored numbers are kept.</small></span>
+            </label>
+            <label class="sm:col-span-2 flex min-h-11 items-center gap-3 rounded border border-amber-300 bg-amber-50 p-3">
+                <input type="hidden" name="allow_access_without_payment" value="0">
+                <input type="checkbox" name="allow_access_without_payment" value="1" @checked(old('allow_access_without_payment', $settings->allow_access_without_payment)) class="h-5 w-5">
+                <span><strong class="block">Allow access without payment</strong><small class="text-slate-700">When on, pupils and parents can open Results and Attendance even when tuition is unpaid. Invoices and payment balances do not change.</small></span>
+            </label>
             <label class="sm:col-span-2">School logo
-                <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" class="mt-1 block w-full rounded border p-2">
+                <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" class="mt-1 block min-h-11 w-full rounded border p-2">
                 <span class="mt-1 block text-sm text-slate-600">PNG, JPG, WEBP, or GIF; up to 2 MB. Leave empty to keep the current logo.</span>
             </label>
             @if ($settings->logo_path)

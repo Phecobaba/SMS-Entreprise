@@ -25,6 +25,7 @@ use App\Modules\Core\TenantContext;
 use App\Modules\Payments\Models\Invoice;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Results\Models\ResultCard;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -218,6 +219,7 @@ class PromotionTest extends TestCase
         $f['primary']->update(['registration_code' => 'PRI']);
         $f['primaryLevel']->update(['registration_code' => 'P1']);
         app(RegistrationNumbers::class)->settings()->update([
+            'uses_registration_numbers' => true,
             'registration_include_school' => false,
             'registration_include_section' => true,
             'registration_include_level' => false,
@@ -312,6 +314,7 @@ class PromotionTest extends TestCase
         $f['primaryTwo']->update(['academic_level_id' => $newLevel->id]);
         $settings = app(RegistrationNumbers::class)->settings();
         $settings->update([
+            'uses_registration_numbers' => true,
             'registration_include_school' => false, 'registration_include_section' => false,
             'registration_include_level' => true, 'registration_separator' => '-',
             'registration_number_length' => 4, 'registration_move_policy' => RegistrationNumbers::KEEP_DIGITS_CHANGE_PREFIX,
@@ -364,6 +367,7 @@ class PromotionTest extends TestCase
         $f['primaryTwo']->update(['academic_level_id' => $newLevel->id]);
         $numbers = app(RegistrationNumbers::class);
         $numbers->settings()->update([
+            'uses_registration_numbers' => true,
             'registration_include_school' => false, 'registration_include_level' => true,
             'registration_include_section' => false, 'registration_move_policy' => RegistrationNumbers::KEEP_DIGITS_CHANGE_PREFIX,
         ]);
@@ -397,6 +401,7 @@ class PromotionTest extends TestCase
         $f['secondary']->update(['registration_code' => 'SEC']);
         $f['secondaryLevel']->update(['registration_code' => 'S3']);
         app(RegistrationNumbers::class)->settings()->update([
+            'uses_registration_numbers' => true,
             'registration_include_school' => false, 'registration_include_section' => true,
             'registration_include_level' => true, 'registration_include_year' => true,
             'registration_year_digits' => 4, 'registration_move_policy' => RegistrationNumbers::NEW_PREFIX_SEQUENCE,
@@ -430,6 +435,7 @@ class PromotionTest extends TestCase
         $f['primaryLevel']->update(['registration_code' => 'CUR']);
         $f['primaryTwo']->update(['academic_level_id' => $nextLevel->id]);
         app(RegistrationNumbers::class)->settings()->update([
+            'uses_registration_numbers' => true,
             'registration_include_school' => false, 'registration_include_level' => true,
             'registration_move_policy' => RegistrationNumbers::KEEP_DIGITS_CHANGE_PREFIX,
         ]);
@@ -455,12 +461,43 @@ class PromotionTest extends TestCase
         $this->assertSame('MANUAL-WITHOUT-ALLOCATION', $second->fresh()->registration_number);
     }
 
+    public function test_bulk_arm_move_is_same_class_scoped_capped_and_audited_for_admin_and_head(): void
+    {
+        $f = $this->fixture();
+        $target = ClassArm::create(['class_id' => $f['primaryOne']->id, 'name' => 'B']);
+        $student = $this->student('Arm move pupil', $f['primaryOneArm']);
+
+        $report = app(PromotionService::class)->moveToArm($f['head'], [$student->id], $target->id);
+        $this->assertSame(1, $report['moved']);
+        $this->assertSame($target->id, $student->fresh()->class_arm_id);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'students_moved_to_arm', 'user_id' => $f['head']->id]);
+
+        try {
+            app(PromotionService::class)->moveToArm($f['head'], [$student->id], $f['secondaryFinalArm']->id);
+            $this->fail('A Head must not move a pupil into another Section.');
+        } catch (AuthorizationException $exception) {
+            $this->assertStringContainsString('another section', $exception->getMessage());
+        }
+        try {
+            app(PromotionService::class)->moveToArm($f['admin'], [$student->id], $f['primaryTwoArm']->id);
+            $this->fail('Bulk arm movement must stay within one class.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('students', $exception->errors());
+        }
+        try {
+            app(PromotionService::class)->moveToArm($f['admin'], range(1, 201), $target->id);
+            $this->fail('Bulk arm movement must be capped at 200 pupils.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('students', $exception->errors());
+        }
+    }
+
     private function fixture(): array
     {
         $school = School::create(['name' => 'Oakfield']);
         config()->set('tenancy.default_school_id', $school->id);
         app(TenantContext::class)->set($school->id);
-        SchoolSetting::create(['result_access_payment_rule' => 'None']);
+        SchoolSetting::create(['result_access_payment_rule' => 'TermInvoicePaid', 'allow_access_without_payment' => true]);
         $promotion = Permission::firstOrCreate(['name' => 'manage_promotions']);
         $viewAll = Permission::firstOrCreate(['name' => 'view_all_sections']);
         $head = User::create(['name' => 'Primary Head', 'email' => 'promotion-head@example.test', 'password' => 'long-password-here']);

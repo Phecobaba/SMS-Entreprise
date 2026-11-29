@@ -20,10 +20,19 @@ class ParentDirectoryController extends Controller
 {
     public function index(Request $request, ParentDirectory $directory): View
     {
-        $data = $request->validate(['search' => ['nullable', 'string', 'max:100']]);
+        $data = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::in(['all', 'never', 'unconfirmed'])],
+        ]);
         $search = trim((string) ($data['search'] ?? ''));
+        $status = (string) ($data['status'] ?? 'all');
 
-        return view('parents.index', ['parents' => $directory->index($request->user(), $search), 'search' => $search]);
+        return view('parents.index', [
+            'parents' => $directory->index($request->user(), $search, $status),
+            'counts' => $directory->accountCounts($request->user(), $search),
+            'search' => $search,
+            'status' => $status,
+        ]);
     }
 
     public function show(ParentProfile $parent, Request $request, ParentDirectory $directory): View

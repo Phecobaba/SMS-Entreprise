@@ -101,7 +101,7 @@ class HeadStaffScope
             ->filter(fn ($section) => $section && $sectionIds->contains($section->id))
             ->unique('id')->sortBy('name')->pluck('name')->values()->all();
         $teaching = collect($user->teacherSubjectAssignments->map(fn ($assignment): string => $assignment->subject->name.' · '.$assignment->schoolClass->name)->all())
-            ->merge($user->formTeacherArms->map(fn ($arm): string => 'Form teacher · '.$arm->schoolClass->name.' '.$arm->name)->all())
+            ->merge($user->formTeacherArms->map(fn ($arm): string => 'Class manager · '.$arm->schoolClass->name.' '.$arm->name)->all())
             ->unique()->sort()->values()->all();
 
         return array_filter([

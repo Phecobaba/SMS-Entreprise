@@ -6,7 +6,7 @@
     <nav class="tr-breadcrumb" aria-label="Breadcrumb"><a href="{{ route('results.index') }}">My classes and subjects</a><span>/</span><a href="{{ route('results.teacher.pair', [$assignment->class_id, $assignment->subject_id]) }}">{{ $pairLabel }}</a><span>/</span><span>{{ $student->user?->name }}</span></nav>
     <div class="tr-eyebrow">Score entry{{ $term ? ' · '.$termLabel : '' }}</div>
     <h1 class="tr-title">Enter scores</h1>
-    <p class="tr-lede">{{ $student->user?->name ?? $learnerTerm.' #'.$student->id }}@if($student->registration_number) · {{ $student->registration_number }}@endif · {{ $student->classArm?->schoolClass?->name }}, Arm {{ $student->classArm?->name }}</p>
+    <p class="tr-lede">{{ $student->user?->name ?? $learnerTerm.' #'.$student->id }}@if(app(\App\Modules\Core\Services\SchoolFeatures::class)->usesRegistrationNumbers() && $student->registration_number) · {{ $student->registration_number }}@endif · {{ $student->classArm?->schoolClass?->name }}, Arm {{ $student->classArm?->name }}@if($student->user?->username) · {{ $student->user->username }}@endif</p>
     @if(session('status'))<p class="tr-notice tr-notice-success">{{ session('status') }}</p>@endif
     @if($errors->any())<div class="tr-notice tr-notice-error">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 
@@ -32,7 +32,7 @@
                         <label>{{ $entry->component->name }} <span>Maximum {{ rtrim(rtrim($entry->component->max_score, '0'), '.') }}</span><input type="number" step="0.01" min="0" max="{{ $entry->component->max_score }}" name="scores[{{ $entry->assessment_component_id }}]" value="{{ $initialScores[(string) $entry->assessment_component_id] }}" x-model.number="scores['{{ $entry->assessment_component_id }}']"></label>
                     @endforeach
                     </div>
-                    <div class="tr-total"><span>Calculated total</span><strong x-text="Object.values(scores).reduce((sum, value) => sum + (Number(value) || 0), 0).toFixed(2)">{{ number_format((float)($result?->total_score ?? 0), 2) }}</strong><span>points</span></div>
+                    <div class="tr-total"><span>Calculated total</span><strong x-text="Object.values(scores).reduce((sum, value) => sum + (Number(value) || 0), 0).toFixed(2)">{{ number_format((float)($result?->total_score ?? 0), 2) }}</strong><span>/ {{ rtrim(rtrim($template->section->result_subject_total, '0'), '.') }}</span></div>
                     <div class="tr-actions"><button class="tr-btn" type="submit">Save draft</button><button class="tr-btn tr-btn-secondary" type="submit" formaction="{{ route('results.teacher.submit', [$assignment->class_id, $assignment->subject_id, $student->id]) }}" onclick="return confirm('Submit these scores for approval? You cannot edit them after submitting unless they are returned.')">Submit for approval</button><a class="tr-btn tr-btn-secondary" href="{{ route('results.teacher.pair', [$assignment->class_id, $assignment->subject_id]) }}">Back to {{ strtolower($learnersTerm) }}</a></div>
                 </form>
             @else
@@ -42,7 +42,7 @@
                         <div><span>{{ $entry->component->name }} · maximum {{ rtrim(rtrim($entry->component->max_score, '0'), '.') }}</span><strong>{{ $item?->score ?? 'Not entered' }}</strong></div>
                     @endforeach
                 </div>
-                <div class="tr-total"><span>Total</span><strong>{{ $result->total_score }}</strong><span>points</span></div>
+                <div class="tr-total"><span>Total</span><strong>{{ $result->total_score }}</strong><span>/ {{ rtrim(rtrim($template->section->result_subject_total, '0'), '.') }}@if($result->percentage !== null) · {{ $result->percentage }}% · {{ $result->grade }}@endif</span></div>
                 <div class="tr-notice">{{ $result->status === 'Approved' ? 'This result is approved and read-only. It cannot be changed through score entry.' : 'Submitted for review. Editing is locked until the result is returned for correction.' }}</div>
                 <a class="tr-btn tr-btn-secondary" href="{{ route('results.teacher.pair', [$assignment->class_id, $assignment->subject_id]) }}">Back to {{ strtolower($learnersTerm) }}</a>
             @endif

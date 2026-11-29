@@ -195,6 +195,7 @@ Route::middleware(['auth', 'can:manage_admissions'])->prefix('admissions')->name
     Route::get('/applications/settings', [ApplicationAdminController::class, 'settings'])->name('applications.settings');
     Route::put('/applications/settings', [ApplicationAdminController::class, 'updateSettings'])->name('applications.settings.update');
     Route::put('/applications/settings/in-person-levels', [ApplicationAdminController::class, 'updateInPersonLevels'])->name('applications.settings.in-person-levels.update');
+    Route::put('/applications/settings/open-classes', [ApplicationAdminController::class, 'updateAdmissionClasses'])->name('applications.settings.open-classes.update');
     Route::post('/applications/{application}/mark-paid', [ApplicationAdminController::class, 'markPaid'])->name('applications.mark-paid');
     Route::post('/applications/{application}/resend', [ApplicationAdminController::class, 'resend'])->middleware('throttle:5,1')->name('applications.resend');
     Route::delete('/applications/{application}', [ApplicationAdminController::class, 'destroy'])->name('applications.destroy');
@@ -223,6 +224,8 @@ Route::middleware(['auth', 'can:manage_exam_sessions'])->prefix('admissions')->n
 
 Route::middleware(['auth', 'can:view_students'])->prefix('students')->name('students.')->group(function (): void {
     Route::get('/', [StudentController::class, 'index'])->name('index');
+    Route::post('/move-to-arm/preview', [StudentController::class, 'previewArmMove'])->name('arms.preview');
+    Route::post('/move-to-arm/apply', [StudentController::class, 'applyArmMove'])->name('arms.apply');
 });
 Route::middleware(['auth', 'can:create_students'])->prefix('students')->name('students.')->group(function (): void {
     Route::get('/add', [StudentController::class, 'create'])->name('create');
@@ -239,6 +242,9 @@ Route::middleware('auth')->prefix('students')->name('students.')->group(function
     Route::post('/{student}/registration-number', [StudentController::class, 'changeNumber'])->middleware('can:change_registration_numbers')->name('registration-number.update');
     Route::post('/{student}/reset-password', [StudentController::class, 'resetStudent'])->middleware('can:manage_student_accounts')->name('reset');
     Route::post('/{student}/parents/{parent}/reset-password', [StudentController::class, 'resetParent'])->middleware('can:manage_student_accounts')->name('parents.reset');
+    Route::post('/{student}/parents', [StudentController::class, 'linkParent'])->middleware('can:manage_parent_accounts')->name('parents.store');
+    Route::post('/{student}/parents/create', [StudentController::class, 'createParent'])->middleware('can:manage_parent_accounts')->name('parents.create');
+    Route::delete('/{student}/parents/{parent}', [StudentController::class, 'unlinkParent'])->middleware('can:manage_parent_accounts')->name('parents.destroy');
 });
 Route::middleware(['auth', 'can:manage_registration_numbers'])->prefix('registration-numbers')->name('registration-numbers.')->group(function (): void {
     Route::get('/', [RegistrationNumberController::class, 'edit'])->name('edit');
@@ -254,13 +260,12 @@ Route::middleware(['auth', 'can:manage_payments'])->prefix('payments')->name('pa
     Route::get('/manual-submissions/{submission}/slip', [PaymentController::class, 'slip'])->name('manual-submissions.slip');
     Route::post('/invoices/{invoice}/paystack', [PaymentController::class, 'begin'])->name('begin');
     Route::post('/expenses', [PaymentController::class, 'expense'])->name('expenses.store');
-    Route::post('/result-access-rule', [PaymentController::class, 'rule'])->name('rule');
     Route::get('/receipts', [ReceiptController::class, 'index'])->name('receipts.index');
     Route::get('/receipts/{receipt}', [ReceiptController::class, 'show'])->name('receipts.show');
     Route::post('/receipts/{receipt}/resend', [ReceiptController::class, 'resend'])->name('receipts.resend');
 });
 
-Route::middleware('auth')->prefix('payments')->name('payments.')->group(function (): void {
+Route::middleware(['auth', 'can:manage_payment_gateway'])->prefix('payments')->name('payments.')->group(function (): void {
     Route::get('/gateway', [PaymentGatewayController::class, 'show'])->name('gateway.show');
 });
 
@@ -330,6 +335,8 @@ Route::middleware('auth')->prefix('academics')->name('academics.')->group(functi
     Route::get('/teacher-assignments', [AcademicAssignmentController::class, 'teacherAssignments'])->name('teacher-assignments.index');
     Route::post('/teacher-assignments/review', [AcademicAssignmentController::class, 'reviewTeacherAssignments'])->name('teacher-assignments.review');
     Route::post('/teacher-assignments/apply', [AcademicAssignmentController::class, 'applyTeacherAssignments'])->name('teacher-assignments.apply');
+    Route::post('/teacher-assignments', [AcademicAssignmentController::class, 'storeTeacherAssignment'])->name('teacher-assignments.store');
+    Route::delete('/teacher-assignments/{assignment}', [AcademicAssignmentController::class, 'destroyTeacherAssignment'])->name('teacher-assignments.destroy');
     Route::get('/promotion', [PromotionController::class, 'index'])->name('promotion.index');
     Route::post('/promotion/review', [PromotionController::class, 'review'])->name('promotion.review');
     Route::post('/promotion/apply', [PromotionController::class, 'apply'])->name('promotion.apply');
@@ -350,9 +357,14 @@ Route::middleware('auth')->prefix('academics')->name('academics.')->group(functi
     Route::delete('/arms/{arm}', [AcademicConfigurationController::class, 'destroyArm'])->name('arms.destroy');
     Route::get('/setup', [AcademicConfigurationController::class, 'index'])->name('setup');
     Route::post('/subjects', [AcademicConfigurationController::class, 'storeSubject'])->name('subjects.store');
+    Route::post('/subjects/bulk-preview', [AcademicConfigurationController::class, 'previewBulkSubjectCreate'])->name('subjects.bulk.preview');
+    Route::post('/subjects/bulk-apply', [AcademicConfigurationController::class, 'applyBulkSubjectCreate'])->name('subjects.bulk.apply');
     Route::put('/subjects/{subject}', [AcademicConfigurationController::class, 'updateSubject'])->name('subjects.update');
     Route::delete('/subjects/{subject}', [AcademicConfigurationController::class, 'destroySubject'])->name('subjects.destroy');
     Route::post('/class-subjects', [AcademicConfigurationController::class, 'attachSubject'])->name('class-subjects.store');
+    Route::post('/class-subjects/copy-preview', [AcademicConfigurationController::class, 'previewClassSubjectCopy'])->name('class-subjects.copy.preview');
+    Route::post('/class-subjects/copy-apply', [AcademicConfigurationController::class, 'applyClassSubjectCopy'])->name('class-subjects.copy.apply');
+    Route::delete('/class-subjects/{assignment}', [AcademicConfigurationController::class, 'detachSubject'])->name('class-subjects.destroy');
 });
 
 Route::middleware(['auth', 'can:manage_academics'])->prefix('academics')->name('academics.')->group(function (): void {
@@ -413,18 +425,32 @@ Route::middleware(['auth', 'can:manage_school_profile'])->group(function (): voi
 Route::middleware(['auth', 'can:view_results_workspace'])->prefix('results')->name('results.')->group(function (): void {
     Route::get('/', [ResultWorkflowController::class, 'index'])->name('index');
     Route::get('/teaching/{class}/{subject}', [ResultWorkflowController::class, 'teacherPair'])->middleware('can:enter_results')->name('teacher.pair');
-    Route::get('/teaching/{class}/{subject}/score-template', [ResultWorkflowController::class, 'teacherCsvTemplate'])->middleware('can:enter_results')->name('teacher.csv.template');
-    Route::post('/teaching/{class}/{subject}/score-preview', [ResultWorkflowController::class, 'teacherCsvPreview'])->middleware('can:enter_results')->name('teacher.csv.preview');
-    Route::post('/teaching/{class}/{subject}/score-apply', [ResultWorkflowController::class, 'teacherCsvApply'])->middleware('can:enter_results')->name('teacher.csv.apply');
+    Route::post('/teaching/{class}/{subject}/draft', [ResultWorkflowController::class, 'teacherGridSave'])->middleware('can:enter_results')->name('teacher.grid.draft');
+    Route::post('/teaching/{class}/{subject}/submit', [ResultWorkflowController::class, 'teacherGridSubmit'])->middleware('can:enter_results')->name('teacher.grid.submit');
+    Route::get('/teaching/{class}/{subject}/score-template', [ResultWorkflowController::class, 'teacherExcelTemplate'])->middleware('can:enter_results')->name('teacher.excel.template');
+    Route::post('/teaching/{class}/{subject}/score-preview', [ResultWorkflowController::class, 'teacherExcelPreview'])->middleware('can:enter_results')->name('teacher.excel.preview');
+    Route::post('/teaching/{class}/{subject}/score-apply', [ResultWorkflowController::class, 'excelApply'])->middleware('can:enter_results')->name('teacher.excel.apply');
     Route::get('/teaching/{class}/{subject}/students/{student}', [ResultWorkflowController::class, 'teacherEntry'])->middleware('can:enter_results')->name('teacher.entry');
     Route::post('/teaching/{class}/{subject}/students/{student}/draft', [ResultWorkflowController::class, 'teacherSave'])->middleware('can:enter_results')->name('teacher.draft');
     Route::post('/teaching/{class}/{subject}/students/{student}/submit', [ResultWorkflowController::class, 'teacherSubmit'])->middleware('can:enter_results')->name('teacher.submit');
-    Route::get('/my-class/{arm}', [ResultWorkflowController::class, 'teacherClass'])->middleware('can:enter_results')->name('teacher.class');
+    Route::get('/my-class/{arm}', [ResultWorkflowController::class, 'teacherClass'])->name('teacher.class');
+    Route::get('/my-class/{arm}/class-sheet', [ResultWorkflowController::class, 'classExcelTemplate'])->name('class-manager.excel.template');
+    Route::post('/my-class/{arm}/class-sheet/preview', [ResultWorkflowController::class, 'classExcelPreview'])->name('class-manager.excel.preview');
+    Route::post('/my-class/{arm}/class-sheet/apply', [ResultWorkflowController::class, 'excelApply'])->name('class-manager.excel.apply');
+    Route::get('/my-class/{arm}/subjects/{subject}', [ResultWorkflowController::class, 'classManagerGrid'])->name('class-manager.grid');
+    Route::get('/my-class/{arm}/open-subject', [ResultWorkflowController::class, 'classManagerOpenSubject'])->name('class-manager.subject.open');
+    Route::post('/my-class/{arm}/subjects/{subject}/draft', [ResultWorkflowController::class, 'classManagerGridSave'])->name('class-manager.grid.draft');
+    Route::get('/my-class/{arm}/pupils/{student}', [ResultWorkflowController::class, 'classManagerPupil'])->name('class-manager.pupil');
+    Route::post('/my-class/{arm}/pupils/{student}/submit', [ResultWorkflowController::class, 'classManagerPupilSubmit'])->name('class-manager.pupil.submit');
+    Route::post('/my-class/{arm}/submit-complete', [ResultWorkflowController::class, 'classManagerSubmitComplete'])->name('class-manager.submit-complete');
     Route::get('/configuration', [ResultConfigurationController::class, 'index'])->middleware('can:manage_result_configuration')->name('configuration');
     Route::post('/components', [ResultConfigurationController::class, 'component'])->middleware('can:manage_result_configuration')->name('components.store');
+    Route::put('/sections/{section}/subject-total', [ResultConfigurationController::class, 'subjectTotal'])->middleware('can:manage_result_configuration')->name('subject-total.update');
+    Route::put('/sections/{section}/entry-mode', [ResultConfigurationController::class, 'entryMode'])->middleware('can:manage_result_configuration')->name('entry-mode.update');
     Route::put('/components/{component}', [ResultConfigurationController::class, 'updateComponent'])->middleware('can:manage_result_configuration')->name('components.update');
     Route::delete('/components/{component}', [ResultConfigurationController::class, 'destroyComponent'])->middleware('can:manage_result_configuration')->name('components.destroy');
     Route::post('/schemes', [ResultConfigurationController::class, 'scheme'])->middleware('can:manage_result_configuration')->name('schemes.store');
+    Route::post('/schemes/{scheme}/copy', [ResultConfigurationController::class, 'copyScheme'])->middleware('can:manage_result_configuration')->name('schemes.copy');
     Route::put('/schemes/{scheme}', [ResultConfigurationController::class, 'updateScheme'])->middleware('can:manage_result_configuration')->name('schemes.update');
     Route::delete('/schemes/{scheme}', [ResultConfigurationController::class, 'destroyScheme'])->middleware('can:manage_result_configuration')->name('schemes.destroy');
     Route::post('/bands', [ResultConfigurationController::class, 'band'])->middleware('can:manage_result_configuration')->name('bands.store');
@@ -442,12 +468,15 @@ Route::middleware(['auth', 'can:view_results_workspace'])->prefix('results')->na
     Route::put('/proprietor-comment-title', [ResultConfigurationController::class, 'proprietorTitle'])->middleware('can:manage_result_settings')->name('proprietor-comment-title.update');
     Route::post('/teacher-assignments', [ResultConfigurationController::class, 'assignTeacher'])->middleware('can:manage_result_settings')->name('teacher-assignments.store');
     Route::post('/card-defaults', [ResultCardController::class, 'defaultComment'])->name('card-defaults.store');
+    Route::get('/review/pupils', [ResultWorkflowController::class, 'reviewPupils'])->middleware('can:approve_results')->name('review.pupils');
+    Route::get('/review/pupils/{student}', [ResultWorkflowController::class, 'reviewPupil'])->middleware('can:approve_results')->name('review.pupil');
+    Route::post('/review/pupils/approve', [ResultWorkflowController::class, 'approvePupils'])->middleware('can:approve_results')->name('review.pupils.approve');
+    Route::post('/review/pupils/{student}/return', [ResultWorkflowController::class, 'rejectPupil'])->middleware('can:approve_results')->name('review.pupil.return');
     Route::get('/cards/{card}', [ResultCardController::class, 'show'])->name('cards.show');
     Route::get('/cards/{card}/pdf', [ResultCardController::class, 'pdf'])->name('cards.pdf');
     Route::post('/cards/{card}/comments', [ResultCardController::class, 'comments'])->name('cards.comments');
     Route::get('/students/{student}/new', [ResultWorkflowController::class, 'newForStudent'])->middleware('can:enter_results')->name('new');
     Route::post('/drafts', [ResultWorkflowController::class, 'store'])->middleware('can:enter_results')->name('drafts.store');
-    Route::post('/imports', [ResultWorkflowController::class, 'importCsv'])->middleware('can:enter_results')->name('imports.store');
     Route::get('/{result}', [ResultWorkflowController::class, 'show'])->name('show');
     Route::post('/{result}/draft', [ResultWorkflowController::class, 'updateDraft'])->middleware('can:enter_results')->name('drafts.update');
     Route::post('/{result}/submit', [ResultWorkflowController::class, 'submit'])->middleware('can:enter_results')->name('submit');

@@ -105,16 +105,20 @@ class AuthenticationAndPermissionTest extends TestCase
         $this->actingAs($teacherWithoutArm)->get(route('dashboard'))
             ->assertOk()
             ->assertDontSee('Mark attendance');
-        $paymentChildren = collect($adminItems->firstWhere('label', 'Payments')['children']);
-        $this->assertSame(['Record payment', 'Awaiting approval', 'Receipts'], $paymentChildren->pluck('label')->all());
-        $this->assertFalse($paymentChildren->pluck('label')->contains('Fee schedule'));
-        $this->assertFalse($paymentChildren->pluck('label')->contains('Payment gateway'));
-        foreach (['Academics', 'Bulk subjects', 'Teacher assignments', 'Promotion'] as $label) {
-            $this->assertSame('Admin', $adminItems->firstWhere('label', $label)['group']);
+        $this->assertSame(
+            ['Payments', 'Record payment', 'Awaiting approval', 'Receipts'],
+            $adminItems->where('group', 'Fees')->pluck('label')->values()->all(),
+        );
+        $this->assertFalse($adminItems->pluck('label')->contains('Fee schedule'));
+        $this->assertFalse($adminItems->pluck('label')->contains('Payment gateway'));
+        $this->assertFalse($adminItems->pluck('label')->contains('Notifications'));
+        $this->assertFalse($teacherItems->pluck('label')->contains('Notifications'));
+        foreach (['Academics', 'Bulk subjects', 'Subject teachers', 'Promotion'] as $label) {
+            $this->assertSame('Academics', $adminItems->firstWhere('label', $label)['group']);
         }
         $this->assertSame(
-            ['Classes', 'Levels', 'Subjects', 'Bulk subjects', 'Teacher assignments', 'Promotion', 'Staff', 'Results'],
-            $headItems->where('group', 'Head')->pluck('label')->values()->all(),
+            ['Classes', 'Levels', 'Subjects', 'Bulk subjects', 'Subject teachers', 'Promotion'],
+            $headItems->where('group', 'Academics')->pluck('label')->values()->all(),
         );
     }
 
@@ -205,13 +209,24 @@ class AuthenticationAndPermissionTest extends TestCase
         $this->assertSame(['teaching', 'head'], $navigation->staffGroups($teacherHead));
         $this->assertSame(['teaching', 'admin'], $navigation->staffGroups($adminTeacher));
         $this->assertSame(['teaching', 'head', 'admin'], $navigation->staffGroups($allThree));
-        $this->assertSame(['Teaching'], collect($navigation->items($teacher))->pluck('group')->filter()->unique()->values()->all());
-        $this->assertSame(['Teaching', 'Head'], collect($navigation->items($teacherHead))->pluck('group')->filter()->unique()->values()->all());
-        $this->assertSame(['Teaching', 'Admin'], collect($navigation->items($adminTeacher))->pluck('group')->filter()->unique()->values()->all());
+        foreach ([$teacher, $teacherHead, $adminTeacher, $allThree] as $staffUser) {
+            $items = collect($navigation->items($staffUser));
+            $paths = $items->map(fn (array $item) => parse_url($item['url'], PHP_URL_PATH));
+            $this->assertSame($paths->count(), $paths->unique()->count());
+            $this->assertFalse($items->contains('label', 'Notifications'));
+        }
+        $this->assertStringContainsString('workspace=teaching', collect($navigation->items($teacher))->firstWhere('label', 'Results')['url']);
+        $this->assertStringContainsString('workspace=review', collect($navigation->items($teacherHead))->firstWhere('label', 'Results')['url']);
+        $this->assertStringContainsString('workspace=review', collect($navigation->items($adminTeacher))->firstWhere('label', 'Results')['url']);
 
         $overview = app(DashboardOverview::class)->for($teacherHead, sectionId: $section->id, section: $section, headSection: $section);
         $this->assertSame('staff_composed', $overview['kind']);
         $this->assertSame(['teaching', 'head'], array_keys($overview['blocks']));
+        $this->assertSame('teaching', $overview['default_block']);
+
+        TeacherSubjectAssignment::where('user_id', $teacherHead->id)->delete();
+        $withoutTeachingAssignment = app(DashboardOverview::class)->for($teacherHead, sectionId: $section->id, section: $section, headSection: $section);
+        $this->assertSame('head', $withoutTeachingAssignment['default_block']);
 
         $otherSection = Section::create(['name' => 'Primary', 'head_title' => 'Head Teacher']);
         $otherLevel = AcademicLevel::create(['section_id' => $otherSection->id, 'name' => 'Primary 4']);

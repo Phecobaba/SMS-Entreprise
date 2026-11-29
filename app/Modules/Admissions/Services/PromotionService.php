@@ -2,8 +2,11 @@
 
 namespace App\Modules\Admissions\Services;
 
+use App\Modules\Academics\Models\ClassArm;
 use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Academics\Services\PromotionCatalog;
+use App\Modules\Academics\Services\SectionAccess;
+use App\Modules\Academics\Services\TeacherFacingLabel;
 use App\Modules\Admissions\Models\Student;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
@@ -81,7 +84,7 @@ class PromotionService
         });
     }
 
-    public function moveOne(User $actor, int $studentId, int $destinationClassId, int $destinationArmId): Student
+    public function moveOne(User $actor, int $studentId, int $destinationClassId, ?int $destinationArmId): Student
     {
         $catalog = app(PromotionCatalog::class);
         $catalog->assertMayPromote($actor);
@@ -113,6 +116,49 @@ class PromotionService
             ]);
 
             return $student->refresh();
+        });
+    }
+
+    public function moveToArm(User $actor, array $studentIds, int $destinationArmId): array
+    {
+        app(PromotionCatalog::class)->assertMayPromote($actor);
+        $ids = collect($studentIds)->map(fn ($id) => (int) $id)->filter()->unique()->values();
+        if ($ids->isEmpty() || $ids->count() > 200) {
+            throw ValidationException::withMessages(['students' => 'Choose between 1 and 200 pupils.']);
+        }
+        app(SectionAccess::class)->assertClassArm($actor, $destinationArmId);
+        $target = ClassArm::with('schoolClass.arms')->findOrFail($destinationArmId);
+
+        return DB::transaction(function () use ($actor, $ids, $target): array {
+            $students = Student::active()->with('classArm')->whereIn('id', $ids)->lockForUpdate()->get();
+            if ($students->count() !== $ids->count()) {
+                throw ValidationException::withMessages(['students' => 'One or more selected pupils are unavailable.']);
+            }
+            foreach ($students as $student) {
+                if ((int) $student->classArm?->class_id !== (int) $target->class_id) {
+                    throw ValidationException::withMessages(['students' => 'Pupils can move only between arms of the same class.']);
+                }
+                app(SectionAccess::class)->assertClassArm($actor, $student->class_arm_id);
+            }
+            $from = $students->pluck('class_arm_id')->map(fn ($id) => (int) $id)->countBy()->all();
+            $moved = $students->where('class_arm_id', '!=', $target->id);
+            Student::whereIn('id', $moved->pluck('id'))->update([
+                'class_arm_id' => $target->id,
+                'status' => Student::STATUS_ACTIVE,
+                'awaiting_from_class_arm_id' => null,
+                'awaiting_admission_at' => null,
+            ]);
+            app(AuditRecorder::class)->record($actor, 'students_moved_to_arm', $target, [
+                'student_ids' => $students->pluck('id')->all(), 'from_arm_counts' => $from,
+                'to_arm_id' => $target->id, 'moved_count' => $moved->count(),
+            ]);
+
+            $wholeClassManager = $target->schoolClass?->arms
+                ?->contains(fn (ClassArm $arm): bool => (bool) $arm->is_whole_class && $arm->form_teacher_user_id !== null) ?? false;
+            $hasVisibleArms = $target->schoolClass?->arms
+                ?->contains(fn (ClassArm $arm): bool => ! $arm->is_whole_class) ?? false;
+
+            return ['moved' => $moved->count(), 'assign_managers' => $wholeClassManager && $hasVisibleArms];
         });
     }
 
@@ -166,7 +212,8 @@ class PromotionService
                 $rows->push([
                     'student' => $student, 'action' => 'stay', 'status' => Student::STATUS_ACTIVE,
                     'destination_class_id' => $source->id, 'destination_arm_id' => $student->class_arm_id,
-                    'destination' => $source->name.' · '.$student->classArm->name.' (stay)',
+                    'destination' => app(TeacherFacingLabel::class)
+                        ->arm($source->name, $student->classArm->name).' (stay)',
                     'registration' => $this->unchangedRegistration($student),
                 ]);
 
@@ -177,9 +224,9 @@ class PromotionService
             $classId = (int) ($choice['class_id'] ?? $suggestedClass?->id ?? 0);
             $destination = $nextStep->firstWhere('id', $classId);
             $suggestedArm = $catalog->suggestedArm($student->classArm, $destination);
-            $armId = (int) ($choice['arm_id'] ?? $suggestedArm?->id ?? 0);
-            if (! $classId || ! $armId) {
-                $errors['destinations.'.$studentId] = 'Choose a class and arm for '.$student->user?->name.'.';
+            $armId = filled($choice['arm_id'] ?? null) ? (int) $choice['arm_id'] : $suggestedArm?->id;
+            if (! $classId) {
+                $errors['destinations.'.$studentId] = 'Choose a class for '.$student->user?->name.'.';
 
                 continue;
             }
@@ -193,7 +240,8 @@ class PromotionService
             $rows->push([
                 'student' => $student, 'action' => 'move', 'status' => Student::STATUS_ACTIVE,
                 'destination_class_id' => $classId, 'destination_arm_id' => $arm->id,
-                'destination' => $arm->schoolClass?->name.' · '.$arm->name,
+                'destination' => app(TeacherFacingLabel::class)
+                    ->arm($arm->schoolClass?->name, $arm->name),
                 'registration' => app(RegistrationNumbers::class)->planMovement(
                     $student, $arm, $numberState, $reserveNumbers
                 ),

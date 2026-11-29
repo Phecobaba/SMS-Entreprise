@@ -15,7 +15,12 @@ class SchoolClass extends Model
 
     protected $table = 'classes';
 
-    protected $fillable = ['academic_level_id', 'department_id', 'name', 'position'];
+    protected $fillable = ['academic_level_id', 'department_id', 'name', 'position', 'admission_open'];
+
+    protected function casts(): array
+    {
+        return ['admission_open' => 'boolean'];
+    }
 
     public function level(): BelongsTo
     {
@@ -28,6 +33,11 @@ class SchoolClass extends Model
     }
 
     public function arms(): HasMany
+    {
+        return $this->hasMany(ClassArm::class, 'class_id')->visible();
+    }
+
+    public function groups(): HasMany
     {
         return $this->hasMany(ClassArm::class, 'class_id');
     }

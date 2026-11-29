@@ -4,8 +4,8 @@ namespace App\Modules\Payments\Services;
 
 use App\Modules\Admissions\Services\StudentDirectory;
 use App\Modules\Assignments\Services\ParentAccountDirectory;
-use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Payments\Models\Invoice;
 use App\Modules\Payments\Models\PaymentAttempt;
 use App\Modules\Results\Models\ResultCard;
@@ -16,6 +16,9 @@ class ResultPaymentAccess
 {
     public function unpaidInvoice(ResultCard $card): ?Invoice
     {
+        if (app(SchoolFeatures::class)->allowsAccessWithoutPayment()) {
+            return null;
+        }
         $invoice = Invoice::where('student_id', $card->student_id)->where('term_id', $card->term_id)
             ->where('kind', Invoice::KIND_TERM_FEE)->where('status', 'Unpaid')->latest('id')->first();
 
@@ -25,6 +28,10 @@ class ResultPaymentAccess
 
     public function unpaidForTerms(int $studentId, array $termIds): Collection
     {
+        if (app(SchoolFeatures::class)->allowsAccessWithoutPayment()) {
+            return collect();
+        }
+
         return Invoice::with('attempts')->where('student_id', $studentId)->where('kind', Invoice::KIND_TERM_FEE)
             ->where('status', 'Unpaid')->whereIn('term_id', $termIds)
             ->latest('id')->get()->unique('term_id')
@@ -39,11 +46,10 @@ class ResultPaymentAccess
         if (! $isStudent && ! $isParent) {
             throw new AuthorizationException('This result does not belong to you or your ward.');
         }
-        $rule = SchoolSetting::first()?->result_access_payment_rule ?? 'TermInvoicePaid';
-        if ($rule === 'None') {
+        if (app(SchoolFeatures::class)->allowsAccessWithoutPayment()) {
             return;
         }
-        if ($rule !== 'TermInvoicePaid' || ! Invoice::where('student_id', $card->student_id)
+        if (! Invoice::where('student_id', $card->student_id)
             ->where('term_id', $card->term_id)->where('kind', Invoice::KIND_TERM_FEE)
             ->where('status', 'Paid')->exists()) {
             throw new AuthorizationException('The term tuition invoice must be paid before this result is available.');
@@ -53,13 +59,12 @@ class ResultPaymentAccess
     public function authorizeAttendance(int $studentId, User $viewer): void
     {
         $this->authorizeOwnership($studentId, $viewer);
-        $rule = SchoolSetting::first()?->result_access_payment_rule ?? 'TermInvoicePaid';
-        if ($rule === 'None') {
+        if (app(SchoolFeatures::class)->allowsAccessWithoutPayment()) {
             return;
         }
         $latest = Invoice::where('student_id', $studentId)->where('kind', Invoice::KIND_TERM_FEE)
             ->latest('id')->first();
-        if ($rule !== 'TermInvoicePaid' || ! $latest || $latest->status !== 'Paid') {
+        if (! $latest || $latest->status !== 'Paid') {
             throw new AuthorizationException('The latest tuition invoice must be paid before attendance is available.');
         }
     }

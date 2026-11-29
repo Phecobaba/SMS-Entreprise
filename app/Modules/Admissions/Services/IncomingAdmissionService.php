@@ -9,6 +9,7 @@ use App\Modules\Academics\Services\PromotionCatalog;
 use App\Modules\Admissions\Models\Student;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Payments\Services\FeeInvoicingService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -45,7 +46,8 @@ class IncomingAdmissionService
             'classes' => $classes,
             'students' => $students,
             'suggestions' => $suggestions,
-            'hasRegistrationNumber' => Schema::hasColumn('students', 'registration_number'),
+            'hasRegistrationNumber' => Schema::hasColumn('students', 'registration_number')
+                && app(SchoolFeatures::class)->usesRegistrationNumbers(),
         ];
     }
 

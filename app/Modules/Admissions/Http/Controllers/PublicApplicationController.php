@@ -3,7 +3,7 @@
 namespace App\Modules\Admissions\Http\Controllers;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Academics\Models\AcademicLevel;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Models\ApplicationPaymentAttempt;
 use App\Modules\Admissions\Services\ApplicationWorkflow;
@@ -24,12 +24,14 @@ class PublicApplicationController extends Controller
             return redirect()->route('applications.status');
         }
         $settings = SchoolSetting::firstOrCreate([]);
+        $classes = SchoolClass::with('level.section')->where('admission_open', true)
+            ->whereHas('level.section')->orderBy('position')->orderBy('name')->limit(100)
+            ->get()->groupBy('level.section.name');
 
         return view('applications.create', [
-            'open' => (bool) ($settings->admissions_open ?? true),
+            'open' => (bool) ($settings->admissions_open ?? true) && $classes->isNotEmpty(),
             'feeKobo' => ($settings->application_fee_enabled ?? false) ? (int) $settings->application_fee_kobo : 0,
-            'levels' => AcademicLevel::with('section')->whereNotNull('section_id')
-                ->orderBy('section_id')->orderBy('name')->limit(100)->get()->groupBy('section.name'),
+            'classes' => $classes,
         ]);
     }
 
@@ -42,7 +44,7 @@ class PublicApplicationController extends Controller
             'child_other_names' => ['nullable', 'string', 'max:150'],
             'date_of_birth' => ['required', 'date', 'before:today'],
             'gender' => ['required', Rule::in(['Female', 'Male'])],
-            'applied_level_id' => ['required', 'integer', Rule::exists('academic_levels', 'id')->whereNotNull('section_id')],
+            'class_id' => ['required', 'integer', Rule::exists('classes', 'id')->where('admission_open', true)],
             'previous_school' => ['nullable', 'string', 'max:255'],
             'guardian_name' => ['required', 'string', 'max:255'],
             'guardian_relationship' => ['required', 'string', 'max:60'],
@@ -140,7 +142,7 @@ class PublicApplicationController extends Controller
     {
         $state = $workflow->status($application);
 
-        $application->loadMissing(['examSession', 'receipt']);
+        $application->loadMissing(['examSession', 'receipt', 'appliedClass.level.section', 'level.section']);
         $receiptUrl = null;
         if ($application->receipt) {
             $receiptUrl = $cookieOwner

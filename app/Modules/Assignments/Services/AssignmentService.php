@@ -97,7 +97,11 @@ class AssignmentService
             $role = Role::firstOrCreate(['name' => 'Parent']);
             $user->roles()->syncWithoutDetaching([$role->id => ['school_id' => app(TenantContext::class)->id()]]);
             $this->linkWard($user->id, (int) $data['student_id']);
+            $parent = ParentProfile::where('user_id', $user->id)->firstOrFail();
             app(AuditRecorder::class)->record($actor, 'parent_account_created', $user, ['student_id' => (int) $data['student_id']]);
+            app(AuditRecorder::class)->record($actor, 'parent_child_linked', $parent, [
+                'student_id' => (int) $data['student_id'],
+            ], 'Accounts');
 
             return $user;
         });

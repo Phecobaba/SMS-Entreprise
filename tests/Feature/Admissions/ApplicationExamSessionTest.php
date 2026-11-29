@@ -3,6 +3,7 @@
 namespace Tests\Feature\Admissions;
 
 use App\Modules\Academics\Models\AcademicLevel;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Academics\Models\Section;
 use App\Modules\Admissions\Mail\ApplicationExamSessionMail;
 use App\Modules\Admissions\Models\Application;
@@ -132,12 +133,12 @@ class ApplicationExamSessionTest extends TestCase
     public function test_navigation_shows_admissions_children_only_for_matching_permissions(): void
     {
         $f = $this->fixture();
-        $admin = collect(app(AppNavigation::class)->items($f['admin']))->firstWhere('label', 'Admissions');
-        $this->assertSame(['Applications', 'Exam sessions', 'Admission settings', 'Candidates', 'Entrance exams'], collect($admin['children'])->pluck('label')->all());
+        $admin = collect(app(AppNavigation::class)->items($f['admin']))->where('group', 'Admissions');
+        $this->assertSame(['Applications', 'Exam sessions', 'Candidates', 'Entrance exams', 'Admission settings'], $admin->pluck('label')->values()->all());
 
-        $head = collect(app(AppNavigation::class)->items($f['head']))->firstWhere('label', 'Admissions');
-        $this->assertSame(['Applications', 'Exam sessions'], collect($head['children'])->pluck('label')->all());
-        $this->assertNull(collect(app(AppNavigation::class)->items($f['other']))->firstWhere('label', 'Admissions'));
+        $head = collect(app(AppNavigation::class)->items($f['head']))->where('group', 'Admissions');
+        $this->assertSame(['Applications', 'Exam sessions'], $head->pluck('label')->values()->all());
+        $this->assertFalse(collect(app(AppNavigation::class)->items($f['other']))->contains('group', 'Admissions'));
     }
 
     private function fixture(): array
@@ -150,6 +151,8 @@ class ApplicationExamSessionTest extends TestCase
         $secondary = Section::create(['name' => 'Secondary', 'position' => 2, 'head_title' => 'Principal']);
         $primaryLevel = AcademicLevel::create(['section_id' => $primary->id, 'name' => 'Primary 1', 'position' => 1]);
         $secondaryLevel = AcademicLevel::create(['section_id' => $secondary->id, 'name' => 'JS 1', 'position' => 2]);
+        SchoolClass::create(['academic_level_id' => $primaryLevel->id, 'name' => 'Primary 1', 'position' => 1]);
+        SchoolClass::create(['academic_level_id' => $secondaryLevel->id, 'name' => 'JS 1', 'position' => 2]);
         foreach (['manage_admissions', 'manage_exam_sessions', 'manage_cbt', 'view_all_sections'] as $name) {
             Permission::firstOrCreate(['name' => $name]);
         }
@@ -181,7 +184,8 @@ class ApplicationExamSessionTest extends TestCase
         return Application::create(array_merge([
             'public_reference' => 'APP-'.strtoupper(str_replace('.', '-', $username)),
             'child_first_name' => 'Ada', 'child_surname' => 'Okafor', 'date_of_birth' => '2017-05-10',
-            'gender' => 'Female', 'applied_level_id' => $level->id, 'guardian_name' => 'Parent Okafor',
+            'gender' => 'Female', 'applied_level_id' => $level->id,
+            'class_id' => SchoolClass::where('academic_level_id', $level->id)->value('id'), 'guardian_name' => 'Parent Okafor',
             'guardian_relationship' => 'Mother', 'guardian_phone' => '08000000000',
             'guardian_email' => $username.'@example.test', 'guardian_address' => 'Lagos',
             'username' => $username, 'active_username_key' => $username, 'status' => 'Awaiting payment',

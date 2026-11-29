@@ -267,7 +267,7 @@ class CbtClosingAndConversionTest extends TestCase
         $head = $this->user('Head', ['manage_cbt', 'view_cbt_results']);
         $teacher = $this->user('Teacher', ['view_cbt_results']);
         $learner = $this->user('Learner', []);
-        $section = Section::create(['name' => 'Secondary', 'head_title' => 'Principal']);
+        $section = Section::create(['name' => 'Secondary', 'head_title' => 'Principal', 'result_subject_total' => 70]);
         $section->heads()->attach($head, ['school_id' => $school->id]);
         $level = AcademicLevel::create(['section_id' => $section->id, 'name' => 'JSS']);
         $class = SchoolClass::create(['academic_level_id' => $level->id, 'name' => 'JSS 1']);

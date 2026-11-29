@@ -1,19 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Parents</title>@vite(['resources/css/app.css','resources/js/app.js'])</head>
-<body>@include('core._shell-start')
-<main class="ad-page">
-    <header class="ad-page-head"><div><p class="ad-eyebrow">People</p><h1>Parents</h1><p>Find a parent by their details or by a linked child.</p></div></header>
-    <form class="oak-card oak-form-row" method="get" action="{{ route('parents.index') }}">
-        <div class="oak-field"><label for="parent-search">Search parents</label><input id="parent-search" name="search" value="{{ $search }}" placeholder="Name, username, email or child"></div>
-        <button class="oak-btn oak-btn-primary" type="submit">Search</button>
-        @if($search !== '')<a class="oak-btn oak-btn-quiet" href="{{ route('parents.index') }}">Clear</a>@endif
-    </form>
-    <section class="oak-card"><div class="oak-table-wrap"><table class="oak-table"><thead><tr><th>Parent</th><th>Email</th><th>Children</th><th>Fee status</th><th></th></tr></thead><tbody>
-    @forelse($parents as $parent)
-        <tr><td><strong>{{ $parent->user->name }}</strong><br><span class="oak-sub">{{ $parent->user->username ? '@'.$parent->user->username : 'No username' }}</span></td>
-            <td>{{ $parent->user->email ?: 'No email' }}<br><span class="oak-sub">{{ $parent->user->email_verified_at ? 'Confirmed' : 'Not confirmed' }}</span></td>
-            <td>{{ $parent->students_count }}</td><td>{{ $parent->worst_fee_status }}</td>
-            <td><a class="oak-btn oak-btn-quiet" href="{{ route('parents.show', $parent) }}">Open</a></td></tr>
-    @empty<tr><td colspan="5">No parents match this search.</td></tr>@endforelse
-    </tbody></table></div>{{ $parents->links() }}</section>
+<body id="top">@include('core._shell-start')
+@php($statuses=['all'=>['All',$counts['all']],'never'=>['Never signed in',$counts['never']],'unconfirmed'=>['Email unconfirmed',$counts['unconfirmed']]])
+<main class="ad-page w2-page"><header class="ad-page-head"><div><p class="ad-eyebrow">People</p><h1>Parents</h1><p>{{ auth()->user()->can('view_all_parents') ? 'All sections' : 'Your section' }} · Parent accounts</p></div></header>
+<section class="w1-filter" aria-label="Filters"><form method="get" action="{{ route('parents.index') }}"><div class="w1-filter-chips" role="group" aria-label="Account status">@foreach($statuses as $value=>[$label,$count])<a class="w1-chip" href="{{ route('parents.index',array_filter(['search'=>$search,'status'=>$value==='all'?null:$value])) }}" @if($status===$value) aria-current="true" @endif>{{ $label }} <span>{{ $count }}</span></a>@endforeach</div><div class="w1-filter-row"><label class="w1-search"><span class="sr-only">Search by name or email</span><x-icon name="search" /><input type="search" name="search" value="{{ $search }}" placeholder="Search by name or email"></label><input type="hidden" name="status" value="{{ $status }}"><button class="oak-btn oak-btn-secondary w1-filter-submit">Search</button><a class="w1-filter-clear" href="{{ route('parents.index') }}">Clear filters</a></div></form><p class="w1-results-line">Showing {{ $parents->firstItem() ?? 0 }}–{{ $parents->lastItem() ?? 0 }} of {{ $parents->total() }}</p></section>
+<section class="w2-list-card"><div class="w2-table-wrap"><table class="w2-table"><thead><tr><th>Name</th><th>Email</th><th>Children</th><th>Sign-in</th><th>Email</th><th><span class="sr-only">Open</span></th></tr></thead><tbody>@forelse($parents as $parent)<tr><td data-label="Name"><a class="w2-name-link" href="{{ route('parents.show',$parent) }}">{{ $parent->user->name }}</a></td><td data-label="Email">{{ $parent->user->email ?: 'No email' }}</td><td data-label="Children">{{ $parent->students_count }}</td><td data-label="Sign-in"><span class="oak-status-pill">{{ $parent->user->last_signed_in_at ? 'Active' : 'Never signed in' }}</span></td><td data-label="Email status"><span class="oak-status-pill">{{ $parent->user->email_verified_at ? 'Confirmed' : 'Unconfirmed' }}</span></td><td class="w2-row-action"><a class="oak-btn oak-btn-secondary" href="{{ route('parents.show',$parent) }}">View</a></td></tr>@empty<tr><td colspan="6"><div class="w1-empty"><x-icon name="search" /><strong>Nothing matches these filters.</strong><p>Try a different name or email address.</p><a class="oak-btn oak-btn-secondary" href="{{ route('parents.index') }}">Clear filters</a></div></td></tr>@endforelse</tbody></table></div></section>
+@if($parents->hasPages())<nav class="w2-pagination" aria-label="Pages">{{ $parents->links() }}</nav>@endif
 </main>@include('core._shell-end') @livewireScripts</body></html>

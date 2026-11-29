@@ -91,8 +91,9 @@ class AcademicAssignmentManager
         $catalog['formTeacherGroups'] = $catalog['sectionId']
             ? app(SectionTeacherDirectory::class)->candidates($catalog['sectionId'], SectionTeacherDirectory::FORM_PERMISSION, $catalog['canViewAll'])
             : ['section' => collect(), 'other' => collect(), 'all' => collect()];
-        $catalog['assignments'] = TeacherSubjectAssignment::whereIn('class_id', $catalog['classes']->pluck('id'))
+        $catalog['assignments'] = TeacherSubjectAssignment::with(['user', 'schoolClass', 'subject'])->whereIn('class_id', $catalog['classes']->pluck('id'))
             ->get(['id', 'user_id', 'class_id', 'subject_id']);
+        $catalog['resultCounts'] = $this->resultCounts($catalog['classes']->pluck('id'));
 
         return $catalog;
     }
@@ -142,6 +143,68 @@ class AcademicAssignmentManager
 
             return collect($plan)->except(['removeRows', 'addPairs'])->all();
         });
+    }
+
+    public function saveTeacherAssignment(User $actor, int $sectionId, int $classId, int $subjectId, int $teacherId): TeacherSubjectAssignment
+    {
+        $catalog = $this->teacherCatalog($actor, $sectionId);
+        $class = $catalog['classes']->firstWhere('id', $classId);
+        if (! $class) {
+            throw new AuthorizationException('Choose a class in your section.');
+        }
+        if (! Subject::whereKey($subjectId)->where('section_id', $sectionId)->exists()
+            || ! ClassSubject::where('class_id', $classId)->where('subject_id', $subjectId)->exists()) {
+            throw ValidationException::withMessages(['subject_id' => 'Choose a subject already offered by this class.']);
+        }
+        if (! $catalog['teachers']->contains('id', $teacherId)) {
+            throw ValidationException::withMessages(['teacher_id' => 'Choose an active teacher allowed for this section.']);
+        }
+
+        return DB::transaction(function () use ($actor, $classId, $subjectId, $teacherId): TeacherSubjectAssignment {
+            $existing = TeacherSubjectAssignment::where('class_id', $classId)->where('subject_id', $subjectId)
+                ->lockForUpdate()->get();
+            if ($existing->count() === 1 && (int) $existing->first()->user_id === $teacherId) {
+                return $existing->first();
+            }
+            $previous = $existing->pluck('user_id')->all();
+            TeacherSubjectAssignment::whereKey($existing->pluck('id'))->delete();
+            $assignment = TeacherSubjectAssignment::create([
+                'user_id' => $teacherId, 'class_id' => $classId, 'subject_id' => $subjectId,
+            ]);
+            app(AuditRecorder::class)->record($actor, 'teacher_subject_assignment_changed', $assignment, [
+                'class_id' => $classId, 'subject_id' => $subjectId,
+                'previous_user_ids' => $previous, 'new_user_id' => $teacherId,
+            ]);
+
+            return $assignment;
+        });
+    }
+
+    public function removeTeacherAssignment(User $actor, int $sectionId, int $assignmentId, bool $confirmedResults): array
+    {
+        $this->scope($actor, 'teachers', $sectionId);
+        $assignment = TeacherSubjectAssignment::with(['schoolClass.level', 'subject'])->findOrFail($assignmentId);
+        if ((int) $assignment->schoolClass?->level?->section_id !== $sectionId
+            || (int) $assignment->subject?->section_id !== $sectionId) {
+            throw new AuthorizationException('You cannot remove an assignment outside your section.');
+        }
+        $count = (int) ($this->resultCounts(collect([$assignment->class_id]))[$assignment->class_id.':'.$assignment->subject_id] ?? 0);
+        if ($count > 0 && ! $confirmedResults) {
+            throw ValidationException::withMessages([
+                'confirm_results' => "Confirm that you understand {$count} linked results stay on record and this teacher loses assignment-based access to them.",
+            ]);
+        }
+        $snapshot = $assignment->only(['id', 'user_id', 'class_id', 'subject_id']);
+        DB::transaction(function () use ($assignment, $actor, $snapshot, $count): void {
+            $assignment->delete();
+            app(AuditRecorder::class)->record($actor, 'teacher_subject_assignment_changed', null, [
+                'class_id' => $snapshot['class_id'], 'subject_id' => $snapshot['subject_id'],
+                'previous_user_ids' => [$snapshot['user_id']], 'new_user_id' => null,
+                'linked_results' => $count,
+            ]);
+        });
+
+        return [...$snapshot, 'result_count' => $count];
     }
 
     private function bulkSubjectPlan(User $actor, int $sectionId, int $levelId, ?int $departmentId, array $classIds, array $subjectIds, bool $lock = false): array

@@ -3,13 +3,13 @@
 namespace App\Modules\CBT\Http\Controllers;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Academics\Models\AcademicLevel;
 use App\Modules\Academics\Models\AcademicTerm;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\CBT\Models\ExamResitGrant;
 use App\Modules\CBT\Models\ExamType;
 use App\Modules\CBT\Models\Question;
 use App\Modules\CBT\Services\CbtAccessScope;
-use App\Modules\CBT\Services\CbtQuestionCsv;
+use App\Modules\CBT\Services\CbtQuestionExcel;
 use App\Modules\CBT\Services\CbtResultConversion;
 use App\Modules\CBT\Services\ExamAttemptLifecycle;
 use App\Modules\CBT\Services\ExamClosing;
@@ -17,6 +17,7 @@ use App\Modules\CBT\Services\ExamLiveProgress;
 use App\Modules\CBT\Services\ExamResitGrants;
 use App\Modules\CBT\Services\ExamTypeManager;
 use App\Modules\CBT\Services\ExamWorkflow;
+use App\Modules\Core\Services\SchoolExcel;
 use App\Modules\Results\Models\AssessmentComponent;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -31,7 +32,7 @@ class ExamStaffController extends Controller
     {
         $exams = $scope->managementQuery($request->user())
             ->when($request->routeIs('cbt.staff.entrance'), fn ($query) => $query->whereNotNull('pass_mark'))
-            ->with(['type', 'schoolClass.level.section', 'subject', 'levels.section'])->withCount('submissions')
+            ->with(['type', 'schoolClass.level.section', 'subject', 'admissionClasses.level.section', 'levels.section'])->withCount('submissions')
             ->orderByDesc('id')->paginate(20);
         $lifecycle->submitExpiredForExams($exams->getCollection());
         $exams->getCollection()->each(fn ($exam) => $exam->setAttribute('effective_status', app(ExamClosing::class)->displayStatus($exam)));
@@ -102,39 +103,39 @@ class ExamStaffController extends Controller
         return redirect()->route('cbt.staff.show', $exam)->with('status', 'Question added.');
     }
 
-    public function questionTemplate(int $exam, Request $request, CbtQuestionCsv $csv): Response
+    public function questionTemplate(int $exam, Request $request, CbtQuestionExcel $excel): Response
     {
-        $download = $csv->template($request->user(), $exam);
+        $download = $excel->template($request->user(), $exam);
 
         return response($download['contents'], 200, [
-            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Type' => SchoolExcel::MIME,
             'Content-Disposition' => 'attachment; filename="'.$download['filename'].'"',
             'Cache-Control' => 'no-store',
         ]);
     }
 
-    public function questionPreview(int $exam, Request $request, CbtAccessScope $scope, CbtQuestionCsv $csv): View
+    public function questionPreview(int $exam, Request $request, CbtAccessScope $scope, CbtQuestionExcel $excel): View
     {
         $request->user()->loadMissing('roles.permissions');
-        $data = $request->validate(['file' => ['required', 'file', 'max:1024', 'extensions:csv']]);
-        $preview = $csv->preview($request->user(), $exam, $data['file']);
+        $data = $request->validate(['file' => ['required', 'file', 'max:5120', 'extensions:xlsx']]);
+        $preview = $excel->preview($request->user(), $exam, $data['file']);
 
         return $this->examView($exam, $request, $scope, false, ['questionUploadPreview' => $preview]);
     }
 
-    public function questionApply(int $exam, Request $request, CbtQuestionCsv $csv): RedirectResponse
+    public function questionApply(int $exam, Request $request, CbtQuestionExcel $excel): RedirectResponse
     {
         $data = $request->validate(['upload_token' => ['required', 'string', 'size:48']]);
-        $count = $csv->apply($request->user(), $exam, $data['upload_token']);
+        $count = $excel->apply($request->user(), $exam, $data['upload_token']);
 
         return redirect()->route('cbt.staff.show', $exam)
             ->with('status', $count.' question'.($count === 1 ? '' : 's').' added.');
     }
 
-    public function questionCancel(int $exam, Request $request, CbtQuestionCsv $csv): RedirectResponse
+    public function questionCancel(int $exam, Request $request, CbtQuestionExcel $excel): RedirectResponse
     {
         $data = $request->validate(['upload_token' => ['required', 'string', 'size:48']]);
-        $csv->cancel($request->user(), $exam, $data['upload_token']);
+        $excel->cancel($request->user(), $exam, $data['upload_token']);
 
         return redirect()->route('cbt.staff.show', $exam)->with('status', 'Question upload cancelled.');
     }
@@ -261,9 +262,13 @@ class ExamStaffController extends Controller
 
     private function examView(int $exam, Request $request, CbtAccessScope $scope, bool $editing, array $extra = []): View
     {
-        $record = $scope->managedExam($request->user(), $exam)
-            ->load(['questions.options', 'type', 'schoolClass.level.section', 'subject', 'levels.section'])
-            ->loadCount('submissions');
+        $record = $scope->managedExam($request->user(), $exam);
+        $relations = ['questions.options', 'type', 'schoolClass.level.section', 'subject'];
+        if ($record->pass_mark !== null) {
+            $relations[] = 'admissionClasses.level.section';
+            $relations[] = 'levels.section';
+        }
+        $record->load($relations)->loadCount('submissions');
         app(ExamAttemptLifecycle::class)->submitExpiredForExam($record, app(ExamClosing::class)->countsAsClosed($record));
         $record->setAttribute('effective_status', app(ExamClosing::class)->displayStatus($record));
 
@@ -290,7 +295,7 @@ class ExamStaffController extends Controller
             'result_release_type' => ['required', 'in:Immediate,Scheduled,Manual'], 'result_release_at' => ['nullable', 'date'],
             'show_score' => ['sometimes', 'boolean'], 'show_correct_answers' => ['sometimes', 'boolean'],
             'show_explanations' => ['sometimes', 'boolean'],
-            'level_ids' => ['sometimes', 'array'], 'level_ids.*' => ['integer', 'distinct'],
+            'class_ids' => ['sometimes', 'array'], 'class_ids.*' => ['integer', 'distinct'],
         ]);
         foreach (['scheduled_at', 'closes_at', 'result_release_at'] as $field) {
             if (! empty($data[$field])) {
@@ -347,8 +352,9 @@ class ExamStaffController extends Controller
             'terms' => AcademicTerm::with('session')->orderByDesc('start_date')->get(),
             'components' => AssessmentComponent::whereIn('section_id', $sectionIds)->orderBy('name')->get(['id', 'name', 'max_score']),
             'canManageEntrance' => $scope->mayManageClassless($request->user()),
-            'entranceLevels' => $scope->mayManageClassless($request->user()) && (! $exam || ! $exam->class_id)
-                ? AcademicLevel::with('section')->whereNotNull('section_id')->orderBy('name')->limit(100)->get() : collect(),
+            'entranceClasses' => $scope->mayManageClassless($request->user()) && (! $exam || ! $exam->class_id)
+                ? SchoolClass::with('level.section')->whereHas('level.section')
+                    ->orderBy('position')->orderBy('name')->limit(100)->get() : collect(),
         ];
     }
 

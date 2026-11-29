@@ -3,6 +3,7 @@
 namespace Tests\Feature\Admissions;
 
 use App\Modules\Academics\Models\AcademicLevel;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Academics\Models\Section;
 use App\Modules\Admissions\Mail\ApplicationStatusMail;
 use App\Modules\Admissions\Models\Application;
@@ -106,6 +107,25 @@ class PublicApplicationTest extends TestCase
         $f['settings']->update(['admissions_open' => false]);
         $this->get(route('applications.create'))->assertOk()->assertSee('Admissions are closed')->assertDontSee('Submit application');
         $this->post(route('applications.store'), $this->payload())->assertSessionHasErrors('application');
+    }
+
+    public function test_public_form_lists_only_open_classes_and_rejects_a_forged_closed_class(): void
+    {
+        $f = $this->fixture();
+        $closed = SchoolClass::create([
+            'academic_level_id' => $f['level']->id, 'name' => 'SS3', 'position' => 2, 'admission_open' => false,
+        ]);
+
+        $this->get(route('applications.create'))->assertOk()
+            ->assertSee('Primary 1')->assertDontSee('SS3');
+        $this->post(route('applications.store'), $this->payload([
+            'class_id' => $closed->id, 'username' => 'closed.class',
+        ]))->assertSessionHasErrors('class_id');
+
+        $this->post(route('applications.store'), $this->payload())->assertRedirect(route('applications.status'));
+        $application = Application::latest('id')->firstOrFail();
+        $this->assertSame($f['class']->id, $application->class_id);
+        $this->assertSame($f['level']->id, $application->applied_level_id);
     }
 
     public function test_fee_off_registers_application_without_creating_a_login_and_reserves_username(): void
@@ -382,6 +402,7 @@ class PublicApplicationTest extends TestCase
         $settings = SchoolSetting::create(['admissions_open' => true, 'application_fee_enabled' => false, 'application_fee_kobo' => 0]);
         $section = Section::create(['name' => 'Primary', 'position' => 1, 'head_title' => 'Head Teacher']);
         $level = AcademicLevel::create(['section_id' => $section->id, 'name' => 'Primary 1', 'position' => 1]);
+        $class = SchoolClass::create(['academic_level_id' => $level->id, 'name' => 'Primary 1', 'position' => 1]);
         foreach (['manage_admissions', 'manage_payments'] as $name) {
             Permission::firstOrCreate(['name' => $name]);
         }
@@ -395,14 +416,14 @@ class PublicApplicationTest extends TestCase
         $bursar->roles()->attach($bursarRole);
         $other = User::create(['name' => 'Other', 'username' => 'other.one', 'password' => 'password']);
 
-        return compact('school', 'settings', 'section', 'level', 'admin', 'bursar', 'other');
+        return compact('school', 'settings', 'section', 'level', 'class', 'admin', 'bursar', 'other');
     }
 
     private function payload(array $overrides = []): array
     {
         $this->restore();
 
-        return array_merge(['website' => '', 'child_first_name' => 'Ada', 'child_surname' => 'Okafor', 'child_other_names' => '', 'date_of_birth' => '2017-05-10', 'gender' => 'Female', 'applied_level_id' => AcademicLevel::first()->id, 'previous_school' => '', 'guardian_name' => 'Parent Okafor', 'guardian_relationship' => 'Mother', 'guardian_phone' => '08000000000', 'guardian_email' => 'family@example.test', 'guardian_address' => 'Lagos', 'username' => 'family.child', 'consent' => '1'], $overrides);
+        return array_merge(['website' => '', 'child_first_name' => 'Ada', 'child_surname' => 'Okafor', 'child_other_names' => '', 'date_of_birth' => '2017-05-10', 'gender' => 'Female', 'class_id' => SchoolClass::where('admission_open', true)->oldest('id')->value('id'), 'previous_school' => '', 'guardian_name' => 'Parent Okafor', 'guardian_relationship' => 'Mother', 'guardian_phone' => '08000000000', 'guardian_email' => 'family@example.test', 'guardian_address' => 'Lagos', 'username' => 'family.child', 'consent' => '1'], $overrides);
     }
 
     private function restore(): void

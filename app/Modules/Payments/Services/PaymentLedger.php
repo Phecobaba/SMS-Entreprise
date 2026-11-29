@@ -19,6 +19,7 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentAttempt;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -27,6 +28,12 @@ use Illuminate\Validation\ValidationException;
 
 class PaymentLedger
 {
+    public function recentInvoicesForStudent(int $studentId): Collection
+    {
+        return Invoice::with('payment')->where('student_id', $studentId)
+            ->latest('id')->limit(5)->get();
+    }
+
     public const PAYSTACK_PAID = 'Paid';
 
     public const PAYSTACK_FAILED = 'Failed';

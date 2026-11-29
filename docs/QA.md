@@ -10,6 +10,11 @@ $qaPath = Join-Path (Resolve-Path database).Path 'qa.sqlite'
 & 'C:\xampp\php\php.exe' artisan qa:prepare $qaPath --serve --port=8000
 ```
 
+The launcher waits up to 120 seconds for the live HTTP database proof by
+default so a cold Windows PHP server has time to start. Use
+`--proof-timeout=<seconds>` only when a slower local runtime needs a larger
+window. The timeout never bypasses or weakens the exact-path proof.
+
 The command accepts only an absolute path whose resolved file name is exactly
 `qa.sqlite` in this project's `database` directory. It refuses production,
 relative or unresolved paths, other file names, and the persistent

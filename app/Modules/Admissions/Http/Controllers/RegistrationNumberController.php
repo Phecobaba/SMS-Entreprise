@@ -7,6 +7,7 @@ use App\Modules\Academics\Models\AcademicLevel;
 use App\Modules\Academics\Models\Section;
 use App\Modules\Admissions\Models\Student;
 use App\Modules\Admissions\Services\RegistrationNumbers;
+use App\Modules\Core\Services\SchoolFeatures;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -15,8 +16,9 @@ use Illuminate\View\View;
 
 class RegistrationNumberController extends Controller
 {
-    public function edit(RegistrationNumbers $numbers): View
+    public function edit(RegistrationNumbers $numbers, SchoolFeatures $features): View
     {
+        abort_unless($features->usesRegistrationNumbers(), 404);
         Gate::authorize('manage_registration_numbers');
         $settings = $numbers->settings();
 
@@ -31,8 +33,9 @@ class RegistrationNumberController extends Controller
         ]);
     }
 
-    public function update(Request $request, RegistrationNumbers $numbers): RedirectResponse
+    public function update(Request $request, RegistrationNumbers $numbers, SchoolFeatures $features): RedirectResponse
     {
+        abort_unless($features->usesRegistrationNumbers(), 404);
         Gate::authorize('manage_registration_numbers');
         $data = $request->validate([
             'registration_include_school' => ['nullable', 'boolean'],

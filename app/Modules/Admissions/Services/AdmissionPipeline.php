@@ -3,7 +3,10 @@
 namespace App\Modules\Admissions\Services;
 
 use App\Modules\Academics\Models\AcademicLevel;
+use App\Modules\Academics\Models\ClassArm;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Academics\Services\ClassArmDirectory;
+use App\Modules\Academics\Services\ClassPlacement;
 use App\Modules\Academics\Services\SectionAccess;
 use App\Modules\Admissions\Models\AdmissionChecklistItem;
 use App\Modules\Admissions\Models\AdmissionOffer;
@@ -203,11 +206,24 @@ class AdmissionPipeline
         });
     }
 
-    public function convert(Candidate $candidate, User $actor, int $armId, bool $override = false, ?string $reason = null): Student
+    public function convert(Candidate $candidate, User $actor, ?int $armId, bool $override = false, ?string $reason = null, ?int $classId = null): Student
     {
-        app(ClassArmDirectory::class)->assertExists($armId);
+        $candidate->loadMissing(['application.appliedClass.level', 'appliedLevel']);
+        if ($classId !== null) {
+            $destinationClass = SchoolClass::with('level')->findOrFail($classId);
+            $destination = app(ClassPlacement::class)->resolve($destinationClass, $armId);
+            $armId = $destination->id;
+        } else {
+            app(ClassArmDirectory::class)->assertExists((int) $armId);
+            $destination = ClassArm::with('schoolClass.level')->findOrFail((int) $armId);
+            $classId = $destination->class_id;
+        }
+        $appliedClassId = $candidate->application?->class_id;
+        if ($appliedClassId && (int) $destination->class_id !== (int) $appliedClassId) {
+            throw ValidationException::withMessages(['class_arm_id' => "Choose an arm in the candidate's applied Class."]);
+        }
         $destinationSection = app(SectionAccess::class)->sectionForArm($armId)?->id;
-        $appliedSection = $candidate->appliedLevel?->section_id;
+        $appliedSection = $candidate->application?->appliedClass?->level?->section_id ?? $candidate->appliedLevel?->section_id;
         if ($appliedSection && $destinationSection !== $appliedSection) {
             throw ValidationException::withMessages(['class_arm_id' => 'Choose a class arm in the candidate’s applied section.']);
         }

@@ -22,11 +22,11 @@ class Student extends Model
 
     public const STATUS_GRADUATED = 'Graduated';
 
-    protected $fillable = ['registration_number', 'user_id', 'class_arm_id', 'candidate_id', 'status', 'awaiting_from_class_arm_id', 'awaiting_admission_at', 'admission_date'];
+    protected $fillable = ['registration_number', 'user_id', 'class_arm_id', 'candidate_id', 'status', 'awaiting_from_class_arm_id', 'awaiting_admission_at', 'admission_date', 'date_of_birth'];
 
     protected function casts(): array
     {
-        return ['admission_date' => 'date', 'awaiting_admission_at' => 'datetime'];
+        return ['admission_date' => 'date', 'date_of_birth' => 'date', 'awaiting_admission_at' => 'datetime'];
     }
 
     public function scopeActive(Builder $query): Builder

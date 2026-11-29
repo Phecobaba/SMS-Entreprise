@@ -8,6 +8,7 @@ use App\Modules\CBT\Services\CbtAccessScope;
 use App\Modules\Core\Http\Middleware\RequirePasswordChange;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AppNavigation;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\TenantContext;
 use App\Modules\Portals\Services\PortalContext;
 use App\Modules\Results\Models\ResultCard;
@@ -27,6 +28,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(TenantContext::class);
         $this->app->scoped(PortalContext::class);
         $this->app->scoped(AppNavigation::class);
+        $this->app->scoped(SchoolFeatures::class);
         $this->app->scoped(ResultAttention::class);
         $this->app->scoped(ResultTeachingAssignments::class);
         $this->app->scoped(CbtAccessScope::class);

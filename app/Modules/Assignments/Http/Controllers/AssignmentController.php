@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Academics\Models\ClassArm;
 use App\Modules\Academics\Services\ResultTeachingAssignments;
 use App\Modules\Admissions\Services\StudentDirectory;
+use App\Modules\Assignments\Models\ParentProfile;
 use App\Modules\Assignments\Services\AssignmentService;
 use App\Modules\Core\Services\SchoolUserDirectory;
 use App\Modules\Core\Services\UsernameRules;
@@ -91,10 +92,12 @@ class AssignmentController extends Controller
         ]);
         app(UsernameRules::class)->validateAvailable($data['username']);
         $created = $service->createParentWithWard($data, $request->user());
+        $parent = ParentProfile::with(['user', 'students.user'])->where('user_id', $created['user']->id)->firstOrFail();
 
         return response()->view('students.reset-credentials', $created + [
             'heading' => $created['user']->name,
             'student' => app(StudentDirectory::class)->findForPortal((int) $data['student_id']),
+            'parent' => $parent,
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, private')->header('Pragma', 'no-cache');
     }
 

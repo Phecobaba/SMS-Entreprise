@@ -39,8 +39,8 @@
     @if($exam->status === 'Draft')
         @if($exam->submissions_count === 0)
             <section class="mt-7 rounded border p-4">
-                <h2 class="font-semibold">Upload question CSV</h2>
-                <p class="mt-1 text-sm text-slate-600">Add up to 200 questions from a CSV file. Nothing is saved until the preview is applied.</p>
+                <h2 class="font-semibold">Upload question Excel file</h2>
+                <p class="mt-1 text-sm text-slate-600">Add up to 200 questions from an Excel file. Nothing is saved until the preview is applied.</p>
                 @if(in_array(app(\App\Modules\Core\Services\AppNavigation::class)->staffKind(auth()->user()), ['admin', 'head'], true))
                     <details class="mt-3 rounded border bg-slate-50 p-3"><summary class="flex min-h-11 cursor-pointer items-center font-semibold">How to use</summary><ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700"><li>Download the template.</li><li>Use one question per row and write only the options you need.</li><li>For one correct option, enter one letter. For several, give each a mark, for example A=2, C=1.</li><li>Upload, check the preview, then Apply.</li><li>If anything is wrong, nothing is saved.</li><li>An exam can have at most 200 questions.</li></ul></details>
                 @endif
@@ -49,7 +49,7 @@
                 </div>
                 <form method="post" enctype="multipart/form-data" action="{{ route('cbt.staff.questions.preview', $exam) }}" class="mt-3 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
                     @csrf
-                    <label class="grid gap-1">Question CSV <span class="text-sm text-slate-600">CSV only, up to 1 MB.</span><input class="min-h-11 min-w-0 rounded border p-2" required type="file" name="file" accept=".csv,text/csv"></label>
+                    <label class="grid gap-1">Question Excel file <span class="text-sm text-slate-600">.xlsx only, up to 5 MB.</span><input class="min-h-11 min-w-0 rounded border p-2" required type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
                     <button class="min-h-11 rounded bg-blue-700 px-4 text-white">Preview upload</button>
                 </form>
 

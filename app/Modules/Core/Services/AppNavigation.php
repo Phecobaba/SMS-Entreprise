@@ -14,6 +14,8 @@ class AppNavigation
 
     private array $staffFlagsByUser = [];
 
+    public function __construct(private readonly SchoolFeatures $features) {}
+
     public function staffKind(User $user): ?string
     {
         if ($user->can('view_all_sections')) {
@@ -55,40 +57,20 @@ class AppNavigation
 
         $groups = $this->staffGroups($user);
         if ($groups !== []) {
-            $items = [$this->item('Dashboard', 'dashboard')];
-            foreach (['teaching', 'head', 'admin'] as $group) {
-                if (! in_array($group, $groups, true)) {
-                    continue;
-                }
-                $roleItems = match ($group) {
-                    'teaching' => $this->teacherItems($user),
-                    'head' => $this->headItems($user),
-                    'admin' => $this->adminItems($user),
-                };
-                foreach ($roleItems as $item) {
-                    if ($item['label'] === 'Dashboard') {
-                        continue;
-                    }
-                    $item['group'] = match ($group) {
-                        'teaching' => 'Teaching',
-                        'head' => 'Head',
-                        'admin' => 'Admin',
-                    };
-                    if ($item['label'] === 'Results') {
-                        $item['url'] = route('results.index', ['workspace' => $group === 'teaching' ? 'teaching' : 'review']);
-                    }
-                    $items[] = $item;
-                }
-            }
+            // The highest-scope workspace owns duplicate destinations. This keeps
+            // an Admin's Results link in review, while a teaching-only account
+            // continues to open its score-entry workspace.
+            $roleItems = in_array('admin', $groups, true)
+                ? $this->adminItems($user)
+                : (in_array('head', $groups, true)
+                    ? [...$this->headItems($user), ...$this->teacherItems($user)]
+                    : $this->teacherItems($user));
+            $items = $this->deduplicate($roleItems);
         } else {
             $items = match ($kind) {
                 'bursar' => $this->bursarItems($user),
                 default => $this->generalItems($user),
             };
-        }
-
-        if (Route::has('notifications.index')) {
-            $items[] = $this->item('Notifications', 'notifications.index');
         }
 
         return $this->itemsByUser[$user->id] = $items;
@@ -110,99 +92,113 @@ class AppNavigation
         return $groups;
     }
 
-    public function mobileLabels(User $user): array
+    public function mobileItems(User $user, ?array $items = null): array
     {
-        return match ($this->staffKind($user)) {
-            'admin' => ['Dashboard', 'Academics', 'Results', 'Payments'],
-            'head' => ['Dashboard', 'Results', 'Classes', 'Attendance'],
-            'bursar' => ['Dashboard', 'Payments'],
-            default => [],
+        $items ??= $this->items($user);
+        $labels = collect($items)->pluck('label')->all();
+        $kind = $this->staffKind($user);
+        $wanted = match ($kind) {
+            'admin' => ['Dashboard' => 'Home', 'Results' => 'Results', 'Applications' => 'Admissions', 'Payments' => 'Fees'],
+            'head' => ['Dashboard' => 'Home', 'Results' => 'Results', 'Attendance' => 'Attendance', 'Students' => 'Students'],
+            'teacher' => ['Dashboard' => 'Home', 'Attendance' => 'Attendance', 'Results' => 'Scores', 'Classes' => 'Classes'],
+            'bursar' => ['Dashboard' => 'Home', 'Payments' => 'Payments', 'Invoices' => 'Invoices', 'Receipts' => 'Receipts'],
+            default => in_array('My Admission', $labels, true)
+                ? ['My Admission' => 'My Admission', 'My Exams' => 'My Exams']
+                : (in_array('Exams', $labels, true)
+                    ? ['Dashboard' => 'Home', 'Assignments' => 'Assignments', 'Exams' => 'Exams', 'Results' => 'Results']
+                    : ['Dashboard' => 'Home', 'Results' => 'Results', 'Fees' => 'Fees', 'Attendance' => 'Attendance']),
         };
+
+        return collect($wanted)->map(function (string $mobileLabel, string $label) use ($items): ?array {
+            $item = collect($items)->firstWhere('label', $label)
+                ?? collect($items)->flatMap(fn (array $candidate): array => $candidate['children'] ?? [])->firstWhere('label', $label);
+            if (! $item) {
+                return null;
+            }
+            $item['mobile_label'] = $mobileLabel;
+
+            return $item;
+        })->filter()->values()->all();
     }
 
     private function adminItems(User $user): array
     {
-        return $this->allowed($user, [
+        return $this->withResultsWorkspace($this->allowed($user, [
             ['Dashboard', 'dashboard', 'view_dashboard', null],
             ['Academics', 'academics.index', 'manage_academics', 'Academics'],
             ['Bulk subjects', 'academics.bulk-subjects.index', 'manage_academics', 'Academics'],
-            ['Teacher assignments', 'academics.teacher-assignments.index', 'manage_result_settings', 'Academics'],
+            ['Subject teachers', 'academics.teacher-assignments.index', 'manage_result_settings', 'Academics'],
             ['Promotion', 'academics.promotion.index', 'manage_promotions', 'Academics'],
-            ['Results', 'results.index', 'view_results_workspace', 'Teaching'],
-            ['Result configuration', 'results.configuration', 'manage_result_settings', 'Teaching'],
-            ['CBT', 'cbt.staff.index', 'manage_cbt', 'Teaching'],
-            ['CBT results', 'cbt.results.index', 'view_cbt_results', 'Teaching'],
-            ['Attendance', 'attendance.index', 'mark_attendance', 'Daily ops'],
-            ['Alerts', 'attendance.alerts', 'view_attendance_alerts', 'Daily ops'],
-            ['Assignments', 'assignments.index', 'mark_assignments', 'Daily ops'],
-            ['E-Notes', 'enotes.index', 'upload_enotes', 'Daily ops'],
-            ['Admissions', 'admissions.applications.index', 'manage_admissions', 'Daily ops', [
-                ['Applications', 'admissions.applications.index', 'manage_admissions'],
-                ['Exam sessions', 'admissions.sessions.index', 'manage_exam_sessions'],
-                ['Admission settings', 'admissions.applications.settings', 'manage_admissions'],
-                ['Candidates', 'admissions.index', 'manage_admissions'],
-                ['Entrance exams', 'cbt.staff.entrance', 'manage_cbt'],
-            ]],
-            ['Students', 'students.index', 'view_students', 'Daily ops'],
-            ['Parents', 'parents.index', 'view_parents', 'Daily ops'],
-            ['Payments', 'payments.index', 'manage_payments', 'Administration', [
-                ['Record payment', 'payments.record.index', 'manage_payments'],
-                ['Awaiting approval', 'payments.approvals.index', 'manage_payments'],
-                ['Receipts', 'payments.receipts.index', 'manage_payments'],
-                ['Fee schedule', 'fees.schedule.index', 'manage_fee_schedule'],
-                ['Generate invoices', 'fees.generate.index', 'manage_fee_schedule'],
-                ['Not invoiced', 'fees.not-invoiced.index', 'manage_fee_schedule'],
-                ['Payment gateway', 'payments.gateway.show', 'manage_payment_gateway'],
-            ]],
-            ['Staff HR', 'staff.index', 'manage_staff_records', 'Administration'],
-            ['Create staff account', 'staff.accounts.create', 'create_staff', 'Administration'],
-            ['Staff access', 'staff.access.index', 'manage_staff_access', 'Administration'],
-            ['Sign-in rules', 'sign-in-rules.show', 'view_sign_in_rules', 'Administration'],
-            ['Activity log', 'activity-log.index', 'view_activity_log', 'Administration'],
-            ['Registration numbers', 'registration-numbers.edit', 'manage_registration_numbers', 'Administration'],
-            ['School Profile', 'school-profile.edit', 'manage_school_profile', 'Administration'],
-            ['Website settings', 'website-settings.edit', 'manage_school_profile', 'Administration'],
-        ]);
+            ['Results', 'results.index', 'view_results_workspace', 'Results and exams'],
+            ['Result configuration', 'results.configuration', 'manage_result_settings', 'Results and exams'],
+            ['CBT', 'cbt.staff.index', 'manage_cbt', 'Results and exams'],
+            ['CBT results', 'cbt.results.index', 'view_cbt_results', 'Results and exams'],
+            ['Assignments', 'assignments.index', 'mark_assignments', 'Classwork'],
+            ['E-Notes', 'enotes.index', 'upload_enotes', 'Classwork'],
+            ['Attendance', 'attendance.index', 'mark_attendance', 'Attendance'],
+            ['Alerts', 'attendance.alerts', 'view_attendance_alerts', 'Attendance'],
+            ['Applications', 'admissions.applications.index', 'manage_admissions', 'Admissions'],
+            ['Exam sessions', 'admissions.sessions.index', 'manage_exam_sessions', 'Admissions'],
+            ['Candidates', 'admissions.index', 'manage_admissions', 'Admissions'],
+            ['Entrance exams', 'cbt.staff.entrance', 'manage_cbt', 'Admissions'],
+            ['Admission settings', 'admissions.applications.settings', 'manage_admissions', 'Admissions'],
+            ['Students', 'students.index', 'view_students', 'People'],
+            ['Parents', 'parents.index', 'view_parents', 'People'],
+            ['Staff HR', 'staff.index', 'manage_staff_records', 'People'],
+            ['Create staff account', 'staff.accounts.create', 'create_staff', 'People'],
+            ['Staff access', 'staff.access.index', 'manage_staff_access', 'People'],
+            ['Payments', 'payments.index', 'manage_payments', 'Fees'],
+            ['Record payment', 'payments.record.index', 'manage_payments', 'Fees'],
+            ['Awaiting approval', 'payments.approvals.index', 'manage_payments', 'Fees'],
+            ['Receipts', 'payments.receipts.index', 'manage_payments', 'Fees'],
+            ['Fee schedule', 'fees.schedule.index', 'manage_fee_schedule', 'Fees'],
+            ['Generate invoices', 'fees.generate.index', 'manage_fee_schedule', 'Fees'],
+            ['Not invoiced', 'fees.not-invoiced.index', 'manage_fee_schedule', 'Fees'],
+            ['Payment gateway', 'payments.gateway.show', 'manage_payment_gateway', 'Fees'],
+            ['School Profile', 'school-profile.edit', 'manage_school_profile', 'School setup'],
+            ['Website settings', 'website-settings.edit', 'manage_school_profile', 'School setup'],
+            ['Registration numbers', 'registration-numbers.edit', 'manage_registration_numbers', 'School setup'],
+            ['Sign-in rules', 'sign-in-rules.show', 'view_sign_in_rules', 'School setup'],
+            ['Activity log', 'activity-log.index', 'view_activity_log', 'School setup'],
+        ]), 'review');
     }
 
     private function headItems(User $user): array
     {
-        return $this->allowed($user, [
+        return $this->withResultsWorkspace($this->allowed($user, [
             ['Dashboard', 'dashboard', 'view_dashboard', null],
             ['Classes', 'academics.classes.index', 'manage_section_classes', 'Academics'],
             ['Levels', 'academics.levels.index', 'manage_section_levels', 'Academics'],
             ['Subjects', 'academics.setup', 'manage_section_subjects', 'Academics'],
             ['Bulk subjects', 'academics.bulk-subjects.index', 'manage_section_subjects', 'Academics'],
-            ['Teacher assignments', 'academics.teacher-assignments.index', 'manage_section_teacher_assignments', 'Academics'],
+            ['Subject teachers', 'academics.teacher-assignments.index', 'manage_section_teacher_assignments', 'Academics'],
             ['Promotion', 'academics.promotion.index', 'manage_promotions', 'Academics'],
+            ['Results', 'results.index', 'view_results_workspace', 'Results and exams'],
+            ['Result configuration', 'results.configuration', 'manage_section_result_settings', 'Results and exams'],
+            ['CBT', 'cbt.staff.index', 'manage_cbt', 'Results and exams'],
+            ['CBT results', 'cbt.results.index', 'view_cbt_results', 'Results and exams'],
+            ['Attendance', 'attendance.index', 'manage_attendance', 'Attendance'],
+            ['Alerts', 'attendance.alerts', 'view_attendance_alerts', 'Attendance'],
+            ['Applications', 'admissions.applications.index', 'manage_exam_sessions', 'Admissions'],
+            ['Exam sessions', 'admissions.sessions.index', 'manage_exam_sessions', 'Admissions'],
             ['Staff', 'head.staff.index', 'view_section_staff', 'People'],
+            ['Students', 'students.index', 'view_students', 'People'],
             ['Parents', 'parents.index', 'view_parents', 'People'],
-            ['Admissions', 'admissions.applications.index', 'manage_exam_sessions', 'People', [
-                ['Applications', 'admissions.applications.index', 'manage_exam_sessions'],
-                ['Exam sessions', 'admissions.sessions.index', 'manage_exam_sessions'],
-            ]],
-            ['Results', 'results.index', 'view_results_workspace', 'Teaching'],
-            ['Result configuration', 'results.configuration', 'manage_section_result_settings', 'Teaching'],
-            ['CBT', 'cbt.staff.index', 'manage_cbt', 'Teaching'],
-            ['CBT results', 'cbt.results.index', 'view_cbt_results', 'Teaching'],
-            ['Attendance', 'attendance.index', 'manage_attendance', 'Teaching'],
-            ['Alerts', 'attendance.alerts', 'view_attendance_alerts', 'Teaching'],
-        ]);
+        ]), 'review');
     }
 
     private function bursarItems(User $user): array
     {
         return $this->allowed($user, [
             ['Dashboard', 'dashboard', 'view_dashboard', null],
-            ['Payments', 'payments.index', 'manage_payments', null],
-            ['Record payment', 'payments.record.index', 'manage_payments', null],
-            ['Awaiting approval', 'payments.approvals.index', 'manage_payments', null],
-            ['Receipts', 'payments.receipts.index', 'manage_payments', null],
-            ['Fee schedule', 'fees.schedule.index', 'manage_fee_schedule', null],
-            ['Generate invoices', 'fees.generate.index', 'manage_fee_schedule', null],
-            ['Not invoiced', 'fees.not-invoiced.index', 'manage_fee_schedule', null],
-            ['Payment gateway', 'payments.gateway.show', 'manage_payments', null],
-            ['Parents', 'parents.index', 'view_parents', null],
+            ['Payments', 'payments.index', 'manage_payments', 'Fees'],
+            ['Record payment', 'payments.record.index', 'manage_payments', 'Fees'],
+            ['Awaiting approval', 'payments.approvals.index', 'manage_payments', 'Fees'],
+            ['Receipts', 'payments.receipts.index', 'manage_payments', 'Fees'],
+            ['Fee schedule', 'fees.schedule.index', 'manage_fee_schedule', 'Fees'],
+            ['Generate invoices', 'fees.generate.index', 'manage_fee_schedule', 'Fees'],
+            ['Not invoiced', 'fees.not-invoiced.index', 'manage_fee_schedule', 'Fees'],
+            ['Parents', 'parents.index', 'view_parents', 'People'],
         ]);
     }
 
@@ -210,18 +206,18 @@ class AppNavigation
     {
         $definitions = [
             ['Dashboard', 'dashboard', 'view_dashboard', null],
-            ['Results', 'results.index', 'view_results_workspace', null],
-            ['CBT results', 'cbt.results.index', 'view_cbt_results', null],
-            ['Assignments', 'assignments.index', 'mark_assignments', null],
-            ['E-Notes', 'enotes.index', 'upload_enotes', null],
+            ['Results', 'results.index', 'view_results_workspace', 'Results and exams'],
+            ['CBT results', 'cbt.results.index', 'view_cbt_results', 'Results and exams'],
+            ['Assignments', 'assignments.index', 'mark_assignments', 'Classwork'],
+            ['E-Notes', 'enotes.index', 'upload_enotes', 'Classwork'],
         ];
         if ($user->can('manage_attendance') || $this->staffFlags($user)['form_teacher']) {
             array_splice($definitions, 1, 0, [[
-                'Attendance', 'attendance.index', 'mark_attendance', null,
+                'Attendance', 'attendance.index', 'mark_attendance', 'Attendance',
             ]]);
         }
 
-        return $this->allowed($user, $definitions);
+        return $this->withResultsWorkspace($this->allowed($user, $definitions), 'teaching');
     }
 
     private function hasTeaching(User $user): bool
@@ -281,7 +277,6 @@ class AppNavigation
                 $items[] = $this->item('Attendance', 'attendance.mine');
             }
             $items[] = $this->item('Receipts', 'payments.mine.index');
-            $items[] = $this->item('Account', 'account.show');
 
             return $items;
         }
@@ -294,7 +289,6 @@ class AppNavigation
             $this->item('Attendance', 'attendance.mine'),
             $this->item('Fees', 'payments.mine.index'),
             $this->item('E-Notes', 'enotes.mine'),
-            $this->item('Account', 'account.show'),
         ];
     }
 
@@ -315,7 +309,6 @@ class AppNavigation
             'url' => $portal->url($definition[1], context: $context),
             'group' => null,
         ])->all();
-        $items[] = $this->item('My details', 'account.show');
 
         return $items;
     }
@@ -325,6 +318,9 @@ class AppNavigation
         $items = [];
         foreach ($definitions as $definition) {
             [$label, $route, $permission, $group] = $definition;
+            if ($label === 'Registration numbers' && ! $this->features->usesRegistrationNumbers()) {
+                continue;
+            }
             if (Route::has($route) && $user->can($permission)) {
                 $children = collect($definition[4] ?? [])->filter(
                     fn (array $child): bool => Route::has($child[1]) && $user->can($child[2]),
@@ -339,5 +335,31 @@ class AppNavigation
     private function item(string $label, string $route, ?string $group = null, array $children = []): array
     {
         return ['label' => $label, 'url' => route($route), 'group' => $group, 'children' => $children];
+    }
+
+    private function deduplicate(array $items): array
+    {
+        $seen = [];
+
+        return collect($items)->filter(function (array $item) use (&$seen): bool {
+            $key = parse_url($item['url'], PHP_URL_PATH) ?: $item['url'];
+            if (isset($seen[$key])) {
+                return false;
+            }
+            $seen[$key] = true;
+
+            return true;
+        })->values()->all();
+    }
+
+    private function withResultsWorkspace(array $items, string $workspace): array
+    {
+        return collect($items)->map(function (array $item) use ($workspace): array {
+            if ($item['label'] === 'Results') {
+                $item['url'] = route('results.index', ['workspace' => $workspace]);
+            }
+
+            return $item;
+        })->all();
     }
 }

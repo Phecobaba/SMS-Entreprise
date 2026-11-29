@@ -25,8 +25,10 @@ use App\Modules\Results\Models\Result;
 use App\Modules\Results\Models\ResultCard;
 use App\Modules\Results\Models\ResultItem;
 use App\Modules\Results\Models\ResultTemplate;
+use App\Modules\Results\Services\GradeScale;
 use App\Modules\Results\Services\ResultCards;
 use App\Modules\Results\Services\ResultConfiguration;
+use App\Modules\Results\Services\ResultPercentage;
 use App\Modules\Results\Services\ResultWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +62,8 @@ class ResultConfigurationLockTest extends TestCase
             ->assertSessionHasErrors(['scheme' => $locked]);
         $this->delete(route('results.schemes.destroy', $f['usedScheme']))
             ->assertSessionHasErrors(['scheme' => $locked]);
+        $this->put(route('results.subject-total.update', $f['section']), ['subject_total' => 1500])
+            ->assertSessionHasErrors('subject_total');
 
         $this->tenant($f);
         $this->put(route('results.templates.update', $f['unusedTemplate']), $this->templatePayload($f, $f['unusedTemplate'], 'Later template'))
@@ -129,7 +133,7 @@ class ResultConfigurationLockTest extends TestCase
         $this->delete(route('results.bands.destroy', $middle))
             ->assertRedirect(route('results.configuration'))
             ->assertSessionHas('status', 'Grade band deleted.');
-        $this->get(route('results.configuration'))->assertOk()
+        $this->get(route('results.configuration', ['step' => 'grade-scale']))->assertOk()
             ->assertSee('Incomplete:')
             ->assertSee('uncovered 0 to 9 and 21 to 59 and 71 to 100');
 
@@ -151,7 +155,7 @@ class ResultConfigurationLockTest extends TestCase
         ])->assertRedirect(route('results.configuration'))->assertSessionHas('status', 'Grade band saved.');
         $this->tenant($f);
         $this->assertEquals(60, DB::table('grade_bands')->where('id', $decimalId)->value('min_score'));
-        $this->get(route('results.configuration'))->assertOk()
+        $this->get(route('results.configuration', ['step' => 'grade-scale']))->assertOk()
             ->assertSee('60–100%')->assertDontSee('60.00–100.00%');
     }
 
@@ -168,8 +172,9 @@ class ResultConfigurationLockTest extends TestCase
         $workflow = app(ResultWorkflow::class);
 
         $incomplete = $configuration->addScheme($f['section']->id, 'Incomplete scale');
-        $configuration->addBand($incomplete->id, 10, 100, 'P', 'Pass');
+        $incompleteBand = $configuration->addBand($incomplete->id, 0, 100, 'P', 'Pass');
         [$studentOne, $subjectOne] = $this->resultContext($f, 'Incomplete', $teacher, $incomplete, $component);
+        $incompleteBand->update(['min_score' => 10]);
         $draft = $workflow->saveDraft($studentOne->id, $subjectOne->id, $f['term']->id, [$component->id => 50], $teacher);
         try {
             $workflow->submit($draft, $teacher);
@@ -203,6 +208,7 @@ class ResultConfigurationLockTest extends TestCase
         $middle = GradeBand::create(['grading_scheme_id' => $scheme->id, 'min_score' => 40, 'max_score' => 69, 'grade' => 'B']);
         GradeBand::create(['grading_scheme_id' => $scheme->id, 'min_score' => 70, 'max_score' => 100, 'grade' => 'A']);
         $referenced = AssessmentComponent::create(['section_id' => $f['section']->id, 'name' => 'Referenced only', 'max_score' => 10]);
+        $f['section']->update(['result_subject_total' => 10]);
         $template = app(ResultConfiguration::class)->addTemplate('Reference holder', $f['section']->id, $f['secondLevel']->id, null, $scheme->id, [$referenced->id]);
 
         $this->actingAs($f['admin'])->put(route('results.bands.update', $middle), [
@@ -221,6 +227,50 @@ class ResultConfigurationLockTest extends TestCase
         $this->assertDatabaseHas('assessment_components', ['id' => $referenced->id]);
         $this->assertDatabaseHas('result_templates', ['id' => $template->id]);
         $this->assertDatabaseHas('grade_bands', ['id' => $first->id]);
+    }
+
+    public function test_section_subject_total_controls_template_sum_and_shared_percentage_boundaries(): void
+    {
+        $f = $this->fixture();
+        $section = Section::create(['name' => 'Senior', 'head_title' => 'Principal', 'result_subject_total' => 1500]);
+        $configuration = app(ResultConfiguration::class);
+        $coursework = $configuration->addComponent($section->id, 'Coursework', 600);
+        $exam = $configuration->addComponent($section->id, 'Exam', 900);
+        $short = $configuration->addComponent($section->id, 'Short', 500);
+        $scheme = $configuration->addScheme($section->id, 'Senior scale');
+        $configuration->addBand($scheme->id, 0, 49, 'F', 'Below target');
+        $configuration->addBand($scheme->id, 50, 99, 'P', 'Pass');
+        $configuration->addBand($scheme->id, 100, 100, 'A', 'Full marks');
+
+        try {
+            $configuration->addTemplate('Wrong total', $section->id, null, null, $scheme->id, [$short->id, $exam->id]);
+            $this->fail('A template with the wrong component total should be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('components', $exception->errors());
+        }
+        $template = $configuration->addTemplate('Senior default', $section->id, null, null, $scheme->id, [$coursework->id, $exam->id]);
+        $percentage = app(ResultPercentage::class);
+
+        $this->assertSame(50.0, $percentage->fromTotal(50, 100));
+        $this->assertSame(0.0, $percentage->forTemplate($template, 0));
+        $this->assertSame(50.0, $percentage->forTemplate($template, 750));
+        $this->assertSame(100.0, $percentage->forTemplate($template, 1500));
+        $this->assertSame('F', app(GradeScale::class)->bandFor($scheme->id, 49)->grade);
+        $this->assertSame('P', app(GradeScale::class)->bandFor($scheme->id, 50)->grade);
+        $this->assertSame('A', app(GradeScale::class)->bandFor($scheme->id, 100)->grade);
+    }
+
+    public function test_subject_total_backfill_uses_active_template_total_without_changing_existing_results(): void
+    {
+        $f = $this->fixture();
+        $before = Result::query()->firstOrFail()->only(['total_score', 'percentage', 'grade', 'remark']);
+        $migration = require base_path('app/Modules/Results/Database/Migrations/2026_11_24_000200_add_section_subject_total.php');
+
+        $migration->down();
+        $migration->up();
+
+        $this->assertSame(100.0, (float) Section::whereKey($f['section']->id)->value('result_subject_total'));
+        $this->assertSame($before, Result::query()->firstOrFail()->only(['total_score', 'percentage', 'grade', 'remark']));
     }
 
     private function fixture(): array

@@ -39,7 +39,7 @@ class DefaultRoleCatalog
                 'manage_promotions', 'change_registration_numbers',
                 'view_section_staff', 'record_section_discipline',
                 'manage_cbt', 'view_cbt_results', 'manage_exam_sessions',
-                'view_parents',
+                'view_parents', 'view_students',
             ],
             'Teacher' => [
                 'view_dashboard', 'enter_results', 'mark_attendance',

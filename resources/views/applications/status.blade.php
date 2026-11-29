@@ -4,7 +4,7 @@
 @php($description = 'Check the status of an Oakfield admission application.')
 @extends('layouts.public')
 @if($state===\App\Modules\Admissions\Services\ApplicationWorkflow::CONFIRMING && $autoRefresh < 22)@push('head')<meta http-equiv="refresh" content="8;url={{ request()->fullUrlWithQuery(['auto_refresh' => $autoRefresh + 1]) }}">@endpush @endif
-@section('content')<main id="main" class="calm"><h1>Your application</h1><div class="status"><p class="big">{{ $application->child_first_name }}</p>
+@section('content')<main id="main" class="calm"><h1>Your application</h1><div class="status"><p class="big">{{ $application->child_first_name }}</p>@php($appliedClass=$application->appliedClass)@php($appliedLevel=$appliedClass?->level ?? $application->level)@if($appliedClass || $appliedLevel)<p>{{ $appliedClass?->name ?? $appliedLevel?->name }}@if($appliedLevel?->section) · {{ $appliedLevel->section->name }}@endif</p>@endif
 @php($bad = in_array($state,[\App\Modules\Admissions\Services\ApplicationWorkflow::FAILED,\App\Modules\Admissions\Services\ApplicationWorkflow::EXPIRED],true))
 <p @class(['pill','ok'=>$state===\App\Modules\Admissions\Services\ApplicationWorkflow::REGISTERED,'bad'=>$bad])>{{ $state }}</p>
 @if(session('status'))<p class="notice">{{ session('status') }}</p>@endif

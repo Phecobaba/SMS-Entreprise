@@ -96,7 +96,7 @@ class CandidateConversionTest extends TestCase
         app(TenantContext::class)->set($school->id);
         $this->assertSame(1, Student::where('candidate_id', $candidate->id)->count());
         $converted = Student::where('candidate_id', $candidate->id)->firstOrFail();
-        $this->assertNotNull($converted->registration_number);
+        $this->assertNull($converted->registration_number);
         $this->assertFalse(User::findOrFail($converted->user_id)->must_change_password);
         $event = CandidateStatusHistory::where('candidate_id', $candidate->id)->where('to_status', 'Converted to Student')->firstOrFail();
         $this->assertTrue($event->is_override);
@@ -130,6 +130,8 @@ class CandidateConversionTest extends TestCase
         $level = AcademicLevel::create(['section_id' => $section->id, 'name' => 'Primary 1']);
         $class = SchoolClass::create(['academic_level_id' => $level->id, 'name' => 'Primary 1']);
         $arm = ClassArm::create(['class_id' => $class->id, 'name' => 'A']);
+        $otherClass = SchoolClass::create(['academic_level_id' => $level->id, 'name' => 'Primary 2']);
+        $otherArm = ClassArm::create(['class_id' => $otherClass->id, 'name' => 'A']);
         $item = app(AdmissionPipeline::class)->addChecklistItem('Documents submitted');
         $renderer = new class extends CandidateSlipPdf
         {
@@ -146,6 +148,8 @@ class CandidateConversionTest extends TestCase
 
         $first = $this->applicationCandidate($level, 'first.child', 'guardian@example.test');
         CandidateChecklist::create(['candidate_id' => $first->id, 'checklist_item_id' => $item->id, 'is_complete' => true, 'completed_by' => $admin->id, 'completed_at' => now()]);
+        $this->actingAs($admin)->post(route('admissions.convert', $first), ['class_arm_id' => $otherArm->id])
+            ->assertSessionHasErrors('class_arm_id');
         $this->actingAs($admin)->post(route('admissions.convert', $first), ['class_arm_id' => $arm->id])
             ->assertOk()->assertHeader('Content-Type', 'application/pdf');
         app(TenantContext::class)->set($school->id);
@@ -190,6 +194,7 @@ class CandidateConversionTest extends TestCase
             'public_reference' => 'APP-'.strtoupper(str_replace('.', '-', $username)),
             'child_first_name' => ucfirst(strtok($username, '.')), 'child_surname' => 'Child',
             'date_of_birth' => '2017-05-10', 'gender' => 'Female', 'applied_level_id' => $level->id,
+            'class_id' => SchoolClass::where('academic_level_id', $level->id)->oldest('id')->value('id'),
             'guardian_name' => 'Guardian Name', 'guardian_relationship' => 'Mother', 'guardian_phone' => '08000000000',
             'guardian_email' => $guardianEmail, 'guardian_address' => 'Lagos', 'username' => $username,
             'status' => 'Registered', 'fee_amount_kobo' => 0, 'currency' => 'NGN',

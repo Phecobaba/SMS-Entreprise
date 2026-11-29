@@ -12,6 +12,7 @@ use App\Modules\Academics\Services\TeacherFacingLabel;
 use App\Modules\Admissions\Models\Student;
 use App\Modules\Admissions\Services\StudentDirectory;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Results\Models\Result;
 use App\Modules\Results\Models\ResultCard;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -22,7 +23,8 @@ class TeacherResultsWorkspace
 {
     public function isTeacherWorkspace(User $actor, ?Request $request = null): bool
     {
-        if (! app(ResultTeachingAssignments::class)->hasAssignments($actor)) {
+        if (! app(ResultTeachingAssignments::class)->hasAssignments($actor)
+            && app(FormTeacherAssignments::class)->dashboardArms($actor)->isEmpty()) {
             return false;
         }
 
@@ -33,7 +35,9 @@ class TeacherResultsWorkspace
     public function landing(User $actor, ?Request $request = null): array
     {
         $term = app(AcademicCalendar::class)->currentTerm();
-        $assignments = app(ResultTeachingAssignments::class)->assignedPairs($actor);
+        $assignments = app(ResultTeachingAssignments::class)->assignedPairs($actor)
+            ->filter(fn (TeacherSubjectAssignment $assignment): bool => app(ResultEntryMode::class)->forSection($assignment->schoolClass?->level?->section) === ResultEntryMode::SUBJECT_TEACHERS)
+            ->values();
         $classIds = $assignments->pluck('class_id')->unique()->values();
         $arms = ClassArm::whereIn('class_id', $classIds)->orderBy('id')->get(['id', 'class_id', 'name']);
         $armToClass = $arms->pluck('class_id', 'id');
@@ -123,8 +127,11 @@ class TeacherResultsWorkspace
             ->when(trim((string) $request->query('search')) !== '', function (Builder $query) use ($request): void {
                 $search = trim((string) $request->query('search'));
                 $query->where(function (Builder $part) use ($search): void {
-                    $part->where('registration_number', 'like', "%{$search}%")
-                        ->orWhereHas('user', fn (Builder $user) => $user->where('name', 'like', "%{$search}%"));
+                    $part->whereHas('user', fn (Builder $user) => $user
+                        ->where('name', 'like', "%{$search}%")->orWhere('username', 'like', "%{$search}%"));
+                    if (app(SchoolFeatures::class)->usesRegistrationNumbers()) {
+                        $part->orWhere('registration_number', 'like', "%{$search}%");
+                    }
                 });
             })
             ->orderBy('id')->paginate(20)->withQueryString();
@@ -187,7 +194,7 @@ class TeacherResultsWorkspace
     {
         $arm = ClassArm::with('schoolClass')->whereKey($armId)->where('form_teacher_user_id', $actor->id)->first();
         if (! $arm) {
-            throw new AuthorizationException('Only this arm’s form teacher may open My class.');
+            throw new AuthorizationException('Only this arm’s Class manager may open My class.');
         }
         $term = app(AcademicCalendar::class)->currentTerm();
         $activeStudentIds = Student::active()->where('class_arm_id', $arm->id)->pluck('id');

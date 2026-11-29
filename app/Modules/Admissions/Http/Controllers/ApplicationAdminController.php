@@ -4,6 +4,7 @@ namespace App\Modules\Admissions\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Academics\Models\AcademicLevel;
+use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Services\ApplicationAssessment;
 use App\Modules\Admissions\Services\ApplicationWorkflow;
@@ -29,7 +30,7 @@ class ApplicationAdminController extends Controller
         foreach (['all', 'paid', 'unpaid', 'awaiting_date', 'expired'] as $key) {
             $counts[$key] = $this->applyTab(clone $scoped, $key)->count();
         }
-        $rows = $this->applyTab(clone $scoped, $tab)->with(['level.section', 'attempts', 'examSession'])
+        $rows = $this->applyTab(clone $scoped, $tab)->with(['appliedClass.level.section', 'level.section', 'attempts', 'examSession'])
             ->when($search !== '', fn ($q) => $q->where(function ($q) use ($search): void {
                 $needle = mb_strtolower($search);
                 $q->whereRaw('LOWER(child_first_name) LIKE ?', ["%{$needle}%"])
@@ -55,7 +56,7 @@ class ApplicationAdminController extends Controller
     public function show(Application $application, Request $request, ExamSessionWorkflow $sessions): View
     {
         $sessions->assertApplication($request->user(), $application);
-        $application->load(['level.section', 'attempts', 'examSession', 'candidate.user']);
+        $application->load(['appliedClass.level.section', 'level.section', 'attempts', 'examSession', 'candidate.user']);
         $score = $application->candidate
             ? ExamSubmission::with('exam')->where('candidate_id', $application->candidate->id)
                 ->where('status', 'Submitted')->latest('submitted_at')->first()
@@ -87,7 +88,23 @@ class ApplicationAdminController extends Controller
         return view('applications.settings', [
             'settings' => SchoolSetting::firstOrCreate([]),
             'levels' => AcademicLevel::with('section')->whereNotNull('section_id')->orderBy('name')->limit(100)->get(),
+            'classes' => SchoolClass::with('level.section')->whereHas('level.section')
+                ->orderBy('position')->orderBy('name')->limit(100)->get(),
         ]);
+    }
+
+    public function updateAdmissionClasses(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['classes' => ['sometimes', 'array'], 'classes.*' => ['integer', 'distinct']]);
+        $ids = collect($data['classes'] ?? [])->map(fn ($id): int => (int) $id)->unique();
+        abort_unless(SchoolClass::whereIn('id', $ids)->count() === $ids->count(), 404);
+        SchoolClass::query()->update(['admission_open' => false]);
+        SchoolClass::whereIn('id', $ids)->update(['admission_open' => true]);
+        app(AuditRecorder::class)->record($request->user(), 'application_open_classes_updated', null, [
+            'open_class_count' => $ids->count(),
+        ], 'Admissions', 'Classes open for admission updated.');
+
+        return redirect()->route('admissions.applications.settings')->with('status', 'Classes open for admission saved.');
     }
 
     public function updateInPersonLevels(Request $request): RedirectResponse

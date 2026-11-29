@@ -28,7 +28,7 @@
         @include('core.dashboards.teacher')
     @elseif($overview['kind'] === 'staff_composed')
         @php
-            $firstBlock = array_key_first($overview['blocks']);
+            $firstBlock = $overview['default_block'];
         @endphp
         <div class="oak-role-tabs" role="tablist" aria-label="Dashboard view" data-role-tabs data-default-role="{{ $firstBlock }}">
             @foreach($overview['blocks'] as $role => $block)<button type="button" role="tab" data-role-tab="{{ $role }}" aria-selected="{{ $role === $firstBlock ? 'true' : 'false' }}">{{ $role === 'teaching' ? 'My teaching' : ucfirst($role) }}</button>@endforeach
@@ -59,7 +59,7 @@
             $unpaidTuition = $overview['payments']['latest_unpaid_tuition'];
         @endphp
         <div class="oak-student-alerts">
-            @if($overview['attendance_locked'])
+            @if($overview['attendance_locked'] && !app(\App\Modules\Core\Services\SchoolFeatures::class)->allowsAccessWithoutPayment())
                 <div class="oak-notice oak-notice-warning oak-notice-action" role="status"><x-icon name="lock" /><div class="oak-grow"><strong>Results and attendance are locked.</strong><br>They open once the latest tuition invoice is paid. Ask a parent or guardian to pay, or pay it yourself.</div>@if($unpaidTuition)<a class="oak-btn oak-btn-primary" href="{{ route('payments.mine.index') }}" wire:navigate>View fees</a>@endif</div>
             @endif
             @if($openExam)

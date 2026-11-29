@@ -4,7 +4,7 @@
 </div>
 <div class="oak-metric-grid oak-metric-grid-three">
     <div class="oak-metric"><span>{{ $overview['learners_term'] }}</span><strong>{{ $overview['students'] }}</strong></div>
-    <div class="oak-metric"><span>Attendance</span><strong class="oak-metric-success">M {{ ($overview['attendance']['Morning'] ?? null) === null ? '—' : $overview['attendance']['Morning'].'%' }} · A {{ ($overview['attendance']['Afternoon'] ?? null) === null ? '—' : $overview['attendance']['Afternoon'].'%' }}</strong></div>
+    <div class="oak-metric"><span>Attendance</span><strong class="oak-metric-success">Morning {{ ($overview['attendance']['Morning'] ?? null) === null ? '—' : $overview['attendance']['Morning'].'%' }}<br>Afternoon {{ ($overview['attendance']['Afternoon'] ?? null) === null ? '—' : $overview['attendance']['Afternoon'].'%' }}</strong></div>
     <div class="oak-metric"><span>Pending</span><strong class="oak-metric-accent">{{ $overview['pending'] }}</strong></div>
 </div>
 <section class="oak-dashboard-section"><h2 class="oak-roster-heading">Your teaching</h2>

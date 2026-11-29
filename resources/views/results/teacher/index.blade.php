@@ -48,11 +48,9 @@
             <div class="tr-card-grid">
                 @foreach($formArms as $arm)
                     <article class="tr-card">
-                        <div class="tr-eyebrow">Form teacher · own arm only</div>
+                        <div class="tr-eyebrow">Class manager · own arm only</div>
                         <h2>{{ app(\App\Modules\Academics\Services\TeacherFacingLabel::class)->arm($arm->schoolClass?->name, $arm->name) }}</h2>
-                        <p class="tr-muted">Class-wide approved results and compiled report cards for your assigned arm.</p>
-                        <span class="tr-pill tr-pill-approved">Approved only</span>
-                        <a class="tr-btn tr-btn-secondary" href="{{ route('results.teacher.class', $arm->id) }}">View approved results and cards</a>
+                        @if(app(\App\Modules\Results\Services\ResultEntryMode::class)->forArm($arm->id) === \App\Modules\Results\Services\ResultEntryMode::CLASS_MANAGERS)<p class="tr-muted">Enter every Subject and submit Results pupil by pupil for your assigned arm.</p><span class="tr-pill tr-pill-draft">Class entry</span><a class="tr-btn" href="{{ route('results.teacher.class', $arm->id) }}">Open Class overview</a>@else<p class="tr-muted">Class-wide approved Results and compiled report cards for your assigned arm.</p><span class="tr-pill tr-pill-approved">Approved only</span><a class="tr-btn tr-btn-secondary" href="{{ route('results.teacher.class', $arm->id) }}">View approved Results and cards</a>@endif
                     </article>
                 @endforeach
             </div>

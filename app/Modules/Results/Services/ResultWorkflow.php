@@ -8,6 +8,7 @@ use App\Modules\Academics\Services\ResultAcademicCatalog;
 use App\Modules\Academics\Services\ResultTeachingAssignments;
 use App\Modules\Academics\Services\SectionAccess;
 use App\Modules\Admissions\Services\StudentDirectory;
+use App\Modules\CBT\Models\Exam;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
 use App\Modules\Notifications\Services\InAppNotifications;
@@ -16,6 +17,7 @@ use App\Modules\Results\Models\Result;
 use App\Modules\Results\Models\ResultAuditLog;
 use App\Modules\Results\Models\ResultItem;
 use App\Modules\Results\Models\ResultTemplate;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -77,13 +79,18 @@ class ResultWorkflow
     {
         Gate::forUser($actor)->authorize('enter_results');
 
-        return $this->persistDraft($studentId, $subjectId, $termId, $scores, $actor, false);
+        return $this->persistDraft($studentId, $subjectId, $termId, $scores, $actor, false, false);
     }
 
-    private function persistDraft(int $studentId, int $subjectId, int $termId, array $scores, User $actor, bool $systemAction): Result
+    public function saveClassManagerDraft(int $studentId, int $subjectId, int $termId, array $scores, User $actor): Result
+    {
+        return $this->persistDraft($studentId, $subjectId, $termId, $scores, $actor, false, true);
+    }
+
+    private function persistDraft(int $studentId, int $subjectId, int $termId, array $scores, User $actor, bool $systemAction, bool $classManagerAction = false): Result
     {
 
-        return DB::transaction(function () use ($studentId, $subjectId, $termId, $scores, $actor, $systemAction): Result {
+        return DB::transaction(function () use ($studentId, $subjectId, $termId, $scores, $actor, $systemAction, $classManagerAction): Result {
             $result = Result::where('student_id', $studentId)->where('subject_id', $subjectId)->where('term_id', $termId)->lockForUpdate()->first();
             if ($result && in_array($result->status, ['Submitted', 'Approved'], true)) {
                 throw ValidationException::withMessages(['result' => 'A submitted or approved result cannot be edited. Ask an approver to reject a submitted result first.']);
@@ -94,7 +101,15 @@ class ResultWorkflow
                 app(SectionAccess::class)->assertClassArm($actor, $armId);
             }
             $academic = app(ResultAcademicCatalog::class)->resultContext($armId, $subjectId, $termId);
-            if (! $systemAction) {
+            if ($classManagerAction) {
+                $this->assertClassManager($actor, $armId);
+                if (app(ResultEntryMode::class)->forArm($armId) !== ResultEntryMode::CLASS_MANAGERS) {
+                    throw new AuthorizationException('This Section uses Subject teachers for Result entry.');
+                }
+            } elseif (! $systemAction) {
+                if (app(ResultEntryMode::class)->forArm($armId) !== ResultEntryMode::SUBJECT_TEACHERS) {
+                    throw new AuthorizationException('This Section uses Class managers for Result entry.');
+                }
                 app(ResultTeachingAssignments::class)->assertMayEnter($actor, $academic['class_id'], $subjectId);
             }
             $template = $result
@@ -103,15 +118,25 @@ class ResultWorkflow
             if (! $template) {
                 throw ValidationException::withMessages(['result_template' => $this->missingTemplateMessage($armId)]);
             }
+            app(ResultPercentage::class)->assertStoredTemplateTotal($template);
             $maxima = $this->maxima($template);
-            if ($scores === []) {
+            if (($scores === [] || collect($scores)->every(fn ($score) => $score === null || $score === '')) && ! $result) {
                 throw ValidationException::withMessages(['scores' => 'Enter at least one component score.']);
             }
 
             foreach ($scores as $componentId => $score) {
                 $id = (int) $componentId;
-                if (! isset($maxima[$id]) || ! is_numeric($score) || (float) $score < 0 || (float) $score > $maxima[$id]) {
-                    throw ValidationException::withMessages(['scores' => 'Each score must be between zero and its component maximum.']);
+                if (! isset($maxima[$id])) {
+                    throw ValidationException::withMessages(["scores.{$id}" => 'That component does not belong to this Result template.']);
+                }
+                if ($score === null || $score === '') {
+                    continue;
+                }
+                if (! is_numeric($score) || (float) $score < 0 || (float) $score > $maxima[$id] || fmod((float) $score * 2, 1.0) !== 0.0) {
+                    throw ValidationException::withMessages(["scores.{$id}" => 'Enter a whole or half mark between zero and the component maximum.']);
+                }
+                if (! $systemAction && $this->isCbtFedComponent($academic['class_id'], $subjectId, $termId, $id)) {
+                    throw ValidationException::withMessages(["scores.{$id}" => 'This score comes from CBT and cannot be changed here.']);
                 }
             }
 
@@ -123,10 +148,19 @@ class ResultWorkflow
             }
 
             foreach ($scores as $componentId => $score) {
-                ResultItem::updateOrCreate(['result_id' => $result->id, 'assessment_component_id' => (int) $componentId], ['score' => round((float) $score, 2)]);
+                $item = ['result_id' => $result->id, 'assessment_component_id' => (int) $componentId];
+                if ($score === null || $score === '') {
+                    ResultItem::where($item)->delete();
+                } else {
+                    ResultItem::updateOrCreate($item, ['score' => round((float) $score, 2)]);
+                }
             }
             $total = (float) ResultItem::where('result_id', $result->id)->sum('score');
-            $result->update(['total_score' => $total, 'percentage' => round($total / array_sum($maxima) * 100, 2), 'grade' => null, 'remark' => null]);
+            $subjectTotal = (float) ($template->section?->result_subject_total ?? 0);
+            if ($subjectTotal > 0 && $total > $subjectTotal) {
+                throw ValidationException::withMessages(['scores' => 'The total is above this Section\'s Subject total.']);
+            }
+            $result->update(['total_score' => $total, 'percentage' => app(ResultPercentage::class)->forTemplate($template, $total), 'grade' => null, 'remark' => null]);
             $this->audit($result, $new ? 'Upload' : 'Edit', $actor, 'Draft scores saved');
 
             return $result;
@@ -137,22 +171,50 @@ class ResultWorkflow
     {
         Gate::forUser($actor)->authorize('enter_results');
 
-        return DB::transaction(function () use ($result, $actor): Result {
+        return $this->submitResult($result, $actor, false, false);
+    }
+
+    public function submitSubjectGrid(Result $result, User $actor): Result
+    {
+        Gate::forUser($actor)->authorize('enter_results');
+
+        return $this->submitResult($result, $actor, false, true);
+    }
+
+    public function submitAsClassManager(Result $result, User $actor): Result
+    {
+        return $this->submitResult($result, $actor, true, true);
+    }
+
+    private function submitResult(Result $result, User $actor, bool $classManagerAction, bool $allowIncomplete): Result
+    {
+
+        return DB::transaction(function () use ($result, $actor, $classManagerAction, $allowIncomplete): Result {
             $result = $this->locked($result);
             $academic = app(ResultAcademicCatalog::class)->placement($result->class_arm_id);
-            app(ResultTeachingAssignments::class)->assertMayEnter($actor, $academic['class_id'], $result->subject_id);
+            if ($classManagerAction) {
+                $this->assertClassManager($actor, $result->class_arm_id);
+                abort_unless(app(ResultEntryMode::class)->forArm($result->class_arm_id) === ResultEntryMode::CLASS_MANAGERS, 403);
+            } else {
+                abort_unless(app(ResultEntryMode::class)->forArm($result->class_arm_id) === ResultEntryMode::SUBJECT_TEACHERS, 403);
+                app(ResultTeachingAssignments::class)->assertMayEnter($actor, $academic['class_id'], $result->subject_id);
+            }
             if ($result->status !== 'Draft' && $result->status !== 'Rejected') {
                 throw ValidationException::withMessages(['result' => 'Only a draft or rejected result can be submitted.']);
             }
             $template = app(ResultTemplateResolver::class)->storedFor($result);
             app(GradeScale::class)->assertComplete($template->grading_scheme_id);
+            app(ResultPercentage::class)->assertStoredTemplateTotal($template);
             $maxima = $this->maxima($template);
             $items = ResultItem::where('result_id', $result->id)->get();
-            if ($items->count() !== count($maxima) || $items->pluck('assessment_component_id')->diff(array_keys($maxima))->isNotEmpty()) {
+            if ($items->isEmpty() || $items->pluck('assessment_component_id')->diff(array_keys($maxima))->isNotEmpty()) {
+                throw ValidationException::withMessages(['scores' => 'Enter at least one valid component score before submitting.']);
+            }
+            if (! $allowIncomplete && $items->count() !== count($maxima)) {
                 throw ValidationException::withMessages(['scores' => 'Enter every component score before submitting.']);
             }
             $total = (float) $items->sum('score');
-            $percentage = round($total / array_sum($maxima) * 100, 2);
+            $percentage = app(ResultPercentage::class)->forTemplate($template, $total);
             $band = app(GradeScale::class)->bandFor($template->grading_scheme_id, $percentage);
             if (! $band) {
                 throw ValidationException::withMessages(['grade' => 'The grading scheme has no band for this score. Complete the grade bands first.']);
@@ -163,6 +225,20 @@ class ResultWorkflow
 
             return $result;
         });
+    }
+
+    private function assertClassManager(User $actor, int $armId): void
+    {
+        if (! ClassArm::whereKey($armId)->where('form_teacher_user_id', $actor->id)->exists()) {
+            throw new AuthorizationException('Only this arm\'s Class manager may enter its Results.');
+        }
+    }
+
+    private function isCbtFedComponent(int $classId, int $subjectId, int $termId, int $componentId): bool
+    {
+        return Exam::where('class_id', $classId)->where('subject_id', $subjectId)
+            ->where('term_id', $termId)->where('assessment_component_id', $componentId)
+            ->whereHas('type', fn ($query) => $query->where('feeds_results', true))->exists();
     }
 
     public function saveAndSubmit(int $studentId, int $subjectId, int $termId, array $scores, User $actor): Result
@@ -223,6 +299,20 @@ class ResultWorkflow
             $result->update(['status' => 'Rejected', 'approved_by' => null, 'rejection_reason' => trim($reason)]);
             $this->audit($result, 'Reject', $actor, trim($reason));
             app(AuditRecorder::class)->record($actor, 'result_rejected', $result, ['reason' => trim($reason), 'status' => 'Rejected'], 'Results', 'Result returned to the assigned teacher for correction.');
+            $classManagerMode = app(ResultEntryMode::class)->forArm($result->class_arm_id) === ResultEntryMode::CLASS_MANAGERS;
+            $recipientId = $classManagerMode
+                ? ClassArm::whereKey($result->class_arm_id)->value('form_teacher_user_id')
+                : $result->submitted_by;
+            if ($recipientId) {
+                app(InAppNotifications::class)->send(
+                    [(int) $recipientId],
+                    'Result returned for correction',
+                    trim($reason),
+                    $classManagerMode
+                        ? route('results.teacher.class', $result->class_arm_id, false)
+                        : route('results.index', ['status' => 'Rejected'], false),
+                );
+            }
 
             return $result;
         });

@@ -6,7 +6,9 @@ use App\Modules\Academics\Models\AcademicLevel;
 use App\Modules\Academics\Models\ClassArm;
 use App\Modules\Academics\Models\SchoolClass;
 use App\Modules\Academics\Models\Section;
+use App\Modules\Academics\Services\ClassPlacement;
 use App\Modules\Academics\Services\LearnerTerminology;
+use App\Modules\Academics\Services\TeacherFacingLabel;
 use App\Modules\Admissions\Models\RegistrationNumberSequence;
 use App\Modules\Admissions\Models\Student;
 use App\Modules\Admissions\Models\StudentRegistrationNumberHistory;
@@ -18,8 +20,11 @@ use App\Modules\Core\Models\AuditLog;
 use App\Modules\Core\Models\Permission;
 use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\School;
+use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\AppNavigation;
 use App\Modules\Core\Services\DefaultRoleCatalog;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -72,9 +77,88 @@ class StudentRegistrationNumbersTest extends TestCase
         $this->arm = ClassArm::create(['class_id' => $class->id, 'name' => 'Gold']);
         $this->otherArm = ClassArm::create(['class_id' => $otherClass->id, 'name' => 'Blue']);
         app(RegistrationNumbers::class)->settings()->update([
+            'uses_registration_numbers' => true,
             'registration_include_school' => false, 'registration_include_section' => false,
             'registration_include_level' => true, 'registration_school_code' => 'OAK',
             'registration_separator' => '-', 'registration_year_digits' => 4,
+        ]);
+    }
+
+    public function test_school_can_turn_registration_numbers_off_without_deleting_stored_values(): void
+    {
+        $settings = SchoolSetting::firstOrFail();
+        $settings->update(['uses_registration_numbers' => false]);
+        app(SchoolFeatures::class)->refresh();
+
+        $response = $this->actingAs($this->admin)->post(route('students.store'), [
+            'first_name' => 'No Number', 'surname' => 'Pupil', 'date_of_birth' => '2017-03-03',
+            'section_id' => $this->primary->id, 'class_id' => $this->arm->class_id, 'class_arm_id' => $this->arm->id,
+            'username' => 'no.number', 'email' => '', 'parent_mode' => 'none',
+            'registration_mode' => 'typed', 'registration_number' => 'SHOULD-NOT-BE-USED',
+        ]);
+        $response->assertOk()->assertDontSee('Registration number');
+        app(TenantContext::class)->set($this->school->id);
+        $student = Student::whereHas('user', fn ($query) => $query->where('username', 'no.number'))->firstOrFail();
+        $this->assertNull($student->registration_number);
+        $this->actingAs($this->admin)->get(route('students.index'))->assertOk()->assertDontSee('Number not assigned');
+        $this->actingAs($this->admin)->get(route('students.show', $student))->assertOk()->assertDontSee('Registration number');
+        $this->actingAs($this->admin)->get(route('registration-numbers.edit'))->assertNotFound();
+        $this->assertFalse(collect(app(AppNavigation::class)->items($this->admin))->contains('label', 'Registration numbers'));
+
+        app(TenantContext::class)->set($this->school->id);
+        $stored = $this->student('Stored Pupil', $this->arm);
+        $stored->update(['registration_number' => 'KEEP-100']);
+        $settings->update(['uses_registration_numbers' => true]);
+        app(SchoolFeatures::class)->refresh();
+        $this->assertSame('KEEP-100', $stored->fresh()->registration_number);
+        $this->actingAs($this->admin)->get(route('students.show', $stored))->assertOk()->assertSee('KEEP-100');
+    }
+
+    public function test_student_placement_requires_an_arm_only_when_the_class_has_visible_arms(): void
+    {
+        SchoolSetting::firstOrFail()->update(['uses_registration_numbers' => false]);
+        app(SchoolFeatures::class)->refresh();
+        $class = SchoolClass::create(['academic_level_id' => $this->level->id, 'name' => 'Primary Three']);
+
+        $this->actingAs($this->admin)->post(route('students.store'), [
+            'first_name' => 'No Arm', 'surname' => 'Pupil', 'section_id' => $this->primary->id,
+            'class_id' => $class->id, 'class_arm_id' => '', 'parent_mode' => 'none',
+        ])->assertOk();
+        app(TenantContext::class)->set($this->school->id);
+        $student = Student::whereHas('user', fn ($query) => $query->where('name', 'No Arm Pupil'))->firstOrFail();
+        $this->assertTrue($student->classArm->is_whole_class);
+
+        $this->actingAs($this->admin)->post(route('students.store'), [
+            'first_name' => 'Needs', 'surname' => 'Arm', 'section_id' => $this->primary->id,
+            'class_id' => $this->arm->class_id, 'class_arm_id' => '', 'parent_mode' => 'none',
+        ])->assertSessionHasErrors('class_arm_id');
+        $this->post(route('students.store'), [
+            'first_name' => 'Forged', 'surname' => 'Arm', 'section_id' => $this->primary->id,
+            'class_id' => $class->id, 'class_arm_id' => $this->arm->id, 'parent_mode' => 'none',
+        ])->assertSessionHasErrors('class_arm_id');
+
+        app(TenantContext::class)->set($this->school->id);
+        $student->refresh();
+        $this->put(route('students.update', $student), [
+            'name' => 'No Arm Pupil', 'username' => $student->user->username, 'email' => '',
+            'class_id' => $class->id, 'class_arm_id' => '',
+        ])->assertRedirect();
+        app(TenantContext::class)->set($this->school->id);
+        $this->assertSame($class->id, $student->fresh()->classArm->class_id);
+        $this->assertSame('Primary Three', app(TeacherFacingLabel::class)
+            ->arm($class->name, app(ClassPlacement::class)->wholeClassGroup($class)->name));
+    }
+
+    public function test_only_admin_can_change_the_school_switch_and_the_change_is_audited(): void
+    {
+        $this->actingAs($this->head)->put(route('school-profile.update'), ['uses_registration_numbers' => 0])
+            ->assertForbidden();
+        $this->actingAs($this->admin)->put(route('school-profile.update'), ['uses_registration_numbers' => 0])
+            ->assertRedirect(route('school-profile.edit'));
+        app(TenantContext::class)->set($this->school->id);
+        $this->assertFalse((bool) SchoolSetting::firstOrFail()->uses_registration_numbers);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'registration_numbers_setting_changed', 'user_id' => $this->admin->id,
         ]);
     }
 
@@ -181,10 +265,11 @@ class StudentRegistrationNumbersTest extends TestCase
         $this->assertSame('Student', Section::create(['name' => 'Sixth Form', 'head_title' => 'Principal'])->refresh()->learner_term);
 
         $this->actingAs($this->admin)->get(route('students.create', ['class_arm_id' => $this->arm->id]))
-            ->assertOk()->assertSee('Add a pupil')->assertDontSee('<label>Status', false);
+            ->assertOk()->assertSee('Add student')->assertDontSee('<label>Status', false);
 
         $this->post(route('students.store'), [
-            'name' => 'New Primary Pupil', 'class_arm_id' => $this->arm->id,
+            'first_name' => 'New Primary', 'surname' => 'Pupil', 'date_of_birth' => '2017-03-03',
+            'section_id' => $this->primary->id, 'class_id' => $this->arm->class_id, 'class_arm_id' => $this->arm->id,
             'registration_mode' => 'automatic', 'username' => 'new.primary.pupil',
             'email' => null, 'parent_mode' => 'none', 'status' => Student::STATUS_GRADUATED,
         ])->assertOk()->assertSee('Pupil sign-in')->assertSee('Pupil name');
@@ -427,7 +512,8 @@ class StudentRegistrationNumbersTest extends TestCase
             $this->assertTrue($adminRole->permissions()->where('name', $permission)->exists(), $permission);
         }
         $this->assertTrue($headRole->permissions()->where('name', 'change_registration_numbers')->exists());
-        $this->assertFalse($headRole->permissions()->whereIn('name', ['view_students', 'create_students', 'manage_student_accounts', 'manage_registration_numbers'])->exists());
+        $this->assertTrue($headRole->permissions()->where('name', 'view_students')->exists());
+        $this->assertFalse($headRole->permissions()->whereIn('name', ['create_students', 'manage_student_accounts', 'manage_registration_numbers'])->exists());
     }
 
     public function test_demo_number_command_dry_run_real_run_repeat_and_environment_guard(): void

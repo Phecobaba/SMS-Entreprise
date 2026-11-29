@@ -11,19 +11,33 @@ use App\Modules\Admissions\Models\StudentRegistrationNumberHistory;
 use App\Modules\Assignments\Models\ParentProfile;
 use App\Modules\Core\Models\School;
 use App\Modules\Core\Models\User;
+use App\Modules\Core\Services\SchoolExcel;
+use App\Modules\Core\Services\SchoolFeatures;
 use App\Modules\Core\Services\UsernameRules;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use Throwable;
 
 class StudentImportService
 {
     public const HEADERS = ['full_name', 'class', 'arm', 'registration_number', 'username', 'email', 'parent_name', 'parent_username', 'parent_email'];
 
-    public function __construct(private readonly StudentAccounts $accounts) {}
+    public function __construct(
+        private readonly StudentAccounts $accounts,
+        private readonly SchoolFeatures $features,
+        private readonly SchoolExcel $excel,
+    ) {}
+
+    public function headers(): array
+    {
+        return $this->features->usesRegistrationNumbers()
+            ? self::HEADERS
+            : array_values(array_diff(self::HEADERS, ['registration_number']));
+    }
 
     public function check(UploadedFile $file, User $actor): StudentImport
     {
@@ -31,13 +45,14 @@ class StudentImportService
         $this->cleanupExpired();
         $contents = file_get_contents($file->getRealPath());
         if ($contents === false) {
-            throw ValidationException::withMessages(['file' => 'The CSV file could not be read.']);
+            throw ValidationException::withMessages(['file' => 'The Excel file could not be read.']);
         }
+        $rows = $this->workbookRows($file);
         $hash = hash('sha256', $contents);
         $this->refuseConfirmedHash($hash);
-        $path = 'student-imports/'.$actor->school_id.'/'.Str::uuid().'.csv';
+        $path = 'student-imports/'.$actor->school_id.'/'.Str::uuid().'.xlsx';
         Storage::disk('local')->put($path, $contents);
-        $report = $this->validateContents($contents);
+        $report = $this->validateRows($rows);
 
         return StudentImport::create([
             'owner_id' => $actor->id,
@@ -68,7 +83,7 @@ class StudentImportService
             throw ValidationException::withMessages(['file' => 'The checked file changed. Upload it again.']);
         }
         $this->refuseConfirmedHash($import->file_hash, $import->id);
-        $report = $this->validateContents($contents);
+        $report = $this->validateRows($this->workbookRows(Storage::disk('local')->path($import->stored_path)));
         if ($report['error_count']) {
             $this->saveReport($import, $report, 'errors');
             $this->deleteStoredFile($import);
@@ -95,7 +110,8 @@ class StudentImportService
                         $parentId = $parents[$row['parent_key']];
                     }
                     $created = $this->accounts->create([
-                        'name' => $row['full_name'], 'class_arm_id' => $row['class_arm_id'],
+                        'name' => $row['full_name'], 'class_id' => $row['class_id'],
+                        'class_arm_id' => $row['class_arm_id'],
                         'registration_mode' => $row['registration_number'] ? 'typed' : 'automatic',
                         'registration_number' => $row['registration_number'], 'username' => $row['username'],
                         'email' => $row['email'], 'parent_mode' => $parentMode,
@@ -168,11 +184,13 @@ class StudentImportService
             $path = $this->classPath($class);
             $label = $duplicateNames->contains(mb_strtolower(trim($class->name))) ? $path : $class->name;
 
-            return $class->arms->map(fn (ClassArm $arm): array => [
+            $rows = $class->arms->map(fn (ClassArm $arm): array => [
                 'class' => $label,
                 'arm' => $arm->name,
                 'path' => $path,
             ])->all();
+
+            return $rows ?: [['class' => $label, 'arm' => '', 'path' => $path]];
         })->values()->all();
     }
 
@@ -203,39 +221,37 @@ class StudentImportService
         return $cleaned;
     }
 
-    private function validateContents(string $contents): array
+    private function validateRows(array $rows): array
     {
-        if (! mb_check_encoding($contents, 'UTF-8') || str_contains($contents, "\0")) {
-            return $this->fatal('file', 'Use a UTF-8 CSV file.');
+        $headers = array_shift($rows);
+        $expectedHeaders = $this->headers();
+        $acceptedHeaders = [$expectedHeaders];
+        if (! $this->features->usesRegistrationNumbers()) {
+            $acceptedHeaders[] = self::HEADERS;
         }
-        $contents = preg_replace('/^\xEF\xBB\xBF/', '', $contents) ?? $contents;
-        $stream = fopen('php://temp', 'r+');
-        fwrite($stream, $contents);
-        rewind($stream);
-        $headers = fgetcsv($stream);
-        if ($headers !== self::HEADERS) {
-            fclose($stream);
-
-            return $this->fatal('header', 'Use the template unchanged. The nine column headings must match exactly.');
+        if (! in_array($headers, $acceptedHeaders, true)) {
+            return $this->fatal('header', 'Use the current template headings unchanged.');
         }
         $rawRows = [];
         $line = 1;
-        while (($values = fgetcsv($stream)) !== false) {
+        foreach ($rows as $values) {
             $line++;
             if (count(array_filter($values, fn ($value) => trim((string) $value) !== '')) === 0) {
                 continue;
             }
-            $values = array_pad(array_slice($values, 0, count(self::HEADERS)), count(self::HEADERS), '');
-            $rawRows[] = ['row' => $line] + array_map(fn ($value) => trim((string) $value), array_combine(self::HEADERS, $values));
+            $values = array_pad(array_slice($values, 0, count($headers)), count($headers), '');
+            $raw = array_map(fn ($value) => trim((string) $value), array_combine($headers, $values));
+            $raw['registration_number'] = $this->features->usesRegistrationNumbers()
+                ? ($raw['registration_number'] ?? '') : '';
+            $rawRows[] = ['row' => $line] + $raw;
         }
-        fclose($stream);
         $cap = $this->effectiveRowCap();
         if (count($rawRows) > $cap) {
             return $this->fatal('file', 'This file has '.count($rawRows)." students. The current limit is {$cap}. Split it into smaller files.", count($rawRows));
         }
 
-        $classes = SchoolClass::with(['level.section', 'arms'])->whereHas('level.section')->get();
-        $arms = $classes->flatMap->arms;
+        $classes = SchoolClass::with(['level.section', 'arms', 'groups'])->whereHas('level.section')->get();
+        $groups = $classes->flatMap->groups;
         $classesByName = $classes->groupBy(fn (SchoolClass $class): string => mb_strtolower(trim($class->name)));
         $classesByPath = $classes->groupBy(fn (SchoolClass $class): string => mb_strtolower($this->classPath($class)));
         $errors = [];
@@ -246,7 +262,7 @@ class StudentImportService
         $reservedEmails = [];
         $reservedNumbers = [];
         $parentPlans = [];
-        $existingByNameAndArm = Student::with('user')->whereIn('class_arm_id', $arms->pluck('id'))
+        $existingByNameAndArm = Student::with('user')->whereIn('class_arm_id', $groups->pluck('id'))
             ->get()->groupBy(fn (Student $student): string => $student->class_arm_id.'|'.$this->normalizeName($student->user->name));
         foreach ($rawRows as $raw) {
             $rowErrors = [];
@@ -268,7 +284,11 @@ class StudentImportService
             $arm = null;
             if ($class) {
                 $classArms = $class->arms;
-                if ($raw['arm'] === '' && $classArms->count() === 1) {
+                if ($classArms->isEmpty() && $raw['arm'] === '') {
+                    $arm = $class->groups->firstWhere('is_whole_class', true);
+                } elseif ($classArms->isEmpty()) {
+                    $rowErrors[] = $this->error($raw['row'], 'arm', 'This class has no arms. Leave arm empty.');
+                } elseif ($raw['arm'] === '' && $classArms->count() === 1) {
                     $arm = $classArms->first();
                 } elseif ($raw['arm'] === '') {
                     $rowErrors[] = $this->error($raw['row'], 'arm', 'Enter an arm. This class has: '.$classArms->pluck('name')->join(', ').'.');
@@ -296,7 +316,7 @@ class StudentImportService
                 $warnings[] = [
                     'row' => $raw['row'],
                     'matching_name' => $possibleDuplicate->user->name,
-                    'class' => $this->classPath($class).' / '.$arm->name,
+                    'class' => $this->classPath($class).($arm?->is_whole_class ? '' : ' / '.$arm?->name),
                     'registration_number' => $possibleDuplicate->registration_number,
                 ];
             }
@@ -321,9 +341,10 @@ class StudentImportService
                 continue;
             }
             $planned[] = [
-                'row' => $raw['row'], 'full_name' => $raw['full_name'], 'class_arm_id' => $arm->id,
-                'class' => $class->name, 'arm' => $arm->name,
-                'class_name' => $class->name, 'arm_name' => $arm->name,
+                'row' => $raw['row'], 'full_name' => $raw['full_name'], 'class_id' => $class->id,
+                'class_arm_id' => $arm?->id,
+                'class' => $class->name, 'arm' => $arm?->is_whole_class ? '' : ($arm?->name ?? ''),
+                'class_name' => $class->name, 'arm_name' => $arm?->is_whole_class ? '' : ($arm?->name ?? ''),
                 'registration_number' => $number ?: null,
                 'username' => $username, 'email' => $email, 'parent_name' => $parent['name'],
                 'parent_username' => $parent['username'], 'parent_email' => $parent['email'],
@@ -338,6 +359,25 @@ class StudentImportService
             'preview' => array_map(fn ($row) => array_intersect_key($row, array_flip(['row', 'full_name', 'class', 'arm', 'registration_number', 'username', 'email', 'parent_name', 'parent_username', 'parent_email'])), $planned),
             'planned' => $planned,
         ];
+    }
+
+    private function workbookRows(UploadedFile|string $file): array
+    {
+        $book = $this->excel->load($file);
+        $sheet = $book->getSheet(0);
+        $rows = [];
+        for ($row = 1; $row <= $sheet->getHighestDataRow(); $row++) {
+            $values = [];
+            for ($column = 1; $column <= Coordinate::columnIndexFromString($sheet->getHighestDataColumn()); $column++) {
+                $cell = $sheet->getCell([$column, $row]);
+                $value = $cell->getValue();
+                $values[] = is_scalar($value) || $value === null ? (string) ($value ?? '') : '';
+            }
+            $rows[] = $values;
+        }
+        $book->disconnectWorksheets();
+
+        return $rows;
     }
 
     private function resolveParent(array $raw, array &$reservedUsers, array &$reservedEmails, array &$plans, array &$errors): array

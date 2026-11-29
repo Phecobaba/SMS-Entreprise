@@ -29,9 +29,12 @@ class AttendanceController extends Controller
                 ->mapWithKeys(fn ($sectionId): array => [(int) $sectionId => $teachers->candidates((int) $sectionId, SectionTeacherDirectory::FORM_PERMISSION, $request->user()->can('view_all_sections'))]);
         }
 
+        $counts = $students->countsByArmIds($arms->pluck('id')->all());
+
         return view('attendance.index', [
             'arms' => $arms,
-            'counts' => $students->countsByArmIds($arms->pluck('id')->all()),
+            'counts' => $counts,
+            'sessionStates' => app(AttendanceService::class)->armSessionStates($arms->getCollection(), today('Africa/Lagos')->toDateString(), $counts),
             'formTeacherCandidateGroups' => $candidateGroups,
             'today' => today('Africa/Lagos')->toDateString(),
         ]);
@@ -58,10 +61,11 @@ class AttendanceController extends Controller
         $data = $request->validate([
             'date' => ['required', 'date_format:Y-m-d'],
             'session' => ['required', 'in:Morning,Afternoon'],
-            'statuses' => ['required', 'array'],
+            'statuses' => ['nullable', 'array'],
             'statuses.*' => ['required', 'in:Present,Absent,Late,Excused'],
+            'mark_all_present' => ['nullable', 'boolean'],
         ]);
-        $attendance->markDay($arm, $data['date'], $data['session'], $data['statuses'], $request->user());
+        $attendance->markDay($arm, $data['date'], $data['session'], $data['statuses'] ?? [], $request->user(), $request->boolean('mark_all_present'));
 
         return redirect()->route('attendance.day', ['arm' => $arm, 'date' => $data['date'], 'session' => $data['session']])
             ->with('status', $data['session'].' full-class attendance saved.');
@@ -82,7 +86,7 @@ class AttendanceController extends Controller
         app(SectionAccess::class)->assertClassArm($request->user(), (int) $data['class_arm_id']);
         $assignments->assign((int) $data['class_arm_id'], (int) $data['user_id'], $request->user());
 
-        return redirect()->route('attendance.index')->with('status', 'Form teacher assigned.');
+        return redirect()->route('attendance.index')->with('status', 'Class manager assigned.');
     }
 
     public function alerts(Request $request, AttendanceService $attendance, ClassArmDirectory $arms): View

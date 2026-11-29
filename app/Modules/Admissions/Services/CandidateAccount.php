@@ -29,7 +29,7 @@ class CandidateAccount
     public function preview(ExamSession $session, User $actor): array
     {
         $this->authorize($actor);
-        $rows = $session->applications()->with(['level', 'candidate'])->orderBy('child_surname')->orderBy('child_first_name')->get();
+        $rows = $session->applications()->with(['appliedClass.level', 'level', 'candidate'])->orderBy('child_surname')->orderBy('child_first_name')->get();
         $eligible = collect();
         $skipped = collect();
         foreach ($rows as $application) {
@@ -55,7 +55,7 @@ class CandidateAccount
         return DB::transaction(function () use ($session, $ids, $actor): array {
             ExamSession::whereKey($session->id)->lockForUpdate()->firstOrFail();
             $applications = Application::where('exam_session_id', $session->id)->whereIn('id', $ids)
-                ->with(['level', 'examSession'])->orderBy('id')->lockForUpdate()->get();
+                ->with(['appliedClass.level', 'level', 'examSession'])->orderBy('id')->lockForUpdate()->get();
             abort_unless($applications->count() === $ids->count(), 404);
             $role = Role::firstOrCreate(['name' => 'Candidate']);
             $slips = [];
@@ -158,7 +158,7 @@ class CandidateAccount
         if ($application->candidate) {
             return 'Account already created';
         }
-        if ($application->level?->assessed_in_person) {
+        if (($application->appliedClass?->level ?? $application->level)?->assessed_in_person) {
             return 'Assessed in person';
         }
         if (User::whereRaw('LOWER(username) = ?', [strtolower($application->username)])->exists()) {

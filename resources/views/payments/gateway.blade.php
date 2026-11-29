@@ -4,9 +4,6 @@
 @include('core._shell-start')
 <main class="oak-dashboard gw-page">
     <div class="oak-dashboard-heading"><div><h1>Payment gateway</h1><p>Paystack keys for online payments</p></div></div>
-    @if($locked)
-        <div class="oak-locked"><x-icon name="lock" /><h3>Only an Admin can change the payment gateway</h3><p>The Bursar can record bank payments but cannot see or change the Paystack keys. Ask the school Admin.</p></div>
-    @else
         @if(session('status'))<div class="oak-notice oak-notice-success" role="status"><div>{{ session('status') }}</div></div>@endif
         @if(session('connection_result'))<div class="oak-notice {{ session('connection_result.ok') ? 'oak-notice-success' : 'oak-notice-danger' }}" role="{{ session('connection_result.ok') ? 'status' : 'alert' }}"><div>{{ session('connection_result.message') }}</div></div>@endif
         @if($gateway['unreadable'])<div class="oak-notice oak-notice-danger" role="alert"><div><strong>The saved keys can't be read. Please enter them again.</strong><p>Online payment is unavailable until new keys are saved.</p></div></div>
@@ -42,7 +39,6 @@
             <p class="ad-meta mt-2">Add both URLs in your Paystack dashboard's API Keys &amp; Webhooks settings, using the same Test or Live mode as these keys.</p>
         </section>
         <div class="ad-impact"><div><x-icon name="info-circle" /><span>Changes are logged with who and when, never the values. Other Admins are notified.</span></div><div><x-icon name="alert-triangle" /><span>Keys are encrypted with the application key. If that key is lost or changed, enter the Paystack keys again.</span></div></div>
-    @endif
 </main>
 @include('core._shell-end')
 @livewireScripts

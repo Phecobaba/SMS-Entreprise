@@ -17,6 +17,7 @@ class PrepareQaDatabase extends Command
         {--serve : Start the QA web server after preparation}
         {--host=127.0.0.1 : Host used with --serve}
         {--port=8000 : Port used with --serve}
+        {--proof-timeout=120 : Seconds to wait for the served app database proof}
         {--simulate-proof-mismatch : Deliberately fail the live proof for launcher verification}';
 
     protected $description = 'Safely prepare and optionally serve an isolated browser-QA SQLite database';
@@ -104,7 +105,9 @@ class PrepareQaDatabase extends Command
 
         try {
             $proofUrl = "http://{$host}:{$port}/_qa/database-proof";
-            $proof = $this->waitForProof($process, $proofUrl);
+            $proofTimeout = max(1, (int) $this->option('proof-timeout'));
+            $this->line("Waiting up to {$proofTimeout} seconds for the live HTTP database proof.");
+            $proof = $this->waitForProof($process, $proofUrl, $proofTimeout);
             $proofPath = $this->proofPath($proof['body'] ?? '');
             if (($proof['status'] ?? 0) !== 200
                 || $proofPath === null
@@ -143,15 +146,16 @@ class PrepareQaDatabase extends Command
     }
 
     /** @return array{status: int, body: string}|null */
-    private function waitForProof(Process $process, string $url): ?array
+    private function waitForProof(Process $process, string $url, int $timeout): ?array
     {
-        $deadline = microtime(true) + 45;
+        $deadline = microtime(true) + $timeout;
         do {
             if (! $process->isRunning()) {
                 return null;
             }
 
-            $response = $this->rawHttpGet($url);
+            $remaining = max(1, (int) ceil($deadline - microtime(true)));
+            $response = $this->rawHttpGet($url, min(60, $remaining));
             if ($response !== null) {
                 return $response;
             }
@@ -163,7 +167,7 @@ class PrepareQaDatabase extends Command
     }
 
     /** @return array{status: int, body: string}|null */
-    private function rawHttpGet(string $url): ?array
+    private function rawHttpGet(string $url, int $timeout): ?array
     {
         $parts = parse_url($url);
         $host = (string) ($parts['host'] ?? '127.0.0.1');
@@ -174,7 +178,7 @@ class PrepareQaDatabase extends Command
             return null;
         }
 
-        stream_set_timeout($socket, 30);
+        stream_set_timeout($socket, $timeout);
         fwrite($socket, "GET {$path} HTTP/1.1\r\nHost: {$host}:{$port}\r\nConnection: close\r\n\r\n");
         $raw = stream_get_contents($socket);
         fclose($socket);
