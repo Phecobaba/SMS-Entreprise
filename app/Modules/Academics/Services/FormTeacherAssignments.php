@@ -5,6 +5,7 @@ namespace App\Modules\Academics\Services;
 use App\Modules\Academics\Models\ClassArm;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
+use App\Modules\Notifications\Services\InAppNotifications;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -18,24 +19,71 @@ class FormTeacherAssignments
 
     public function assign(int $armId, int $userId, User $actor): ClassArm
     {
-        $arm = ClassArm::findOrFail($armId);
-        $user = User::find($userId);
-        $section = app(SectionAccess::class)->sectionForArm($arm->id);
-        $allowOtherTeacher = $actor->can('view_all_sections');
-        if (! $user || ! $section || ! app(SectionTeacherDirectory::class)->isEligible($user, $section->id, SectionTeacherDirectory::FORM_PERMISSION, $allowOtherTeacher)) {
-            throw ValidationException::withMessages(['user_id' => 'Choose an active attendance teacher who belongs to this section.']);
-        }
-        $previousTeacherId = $arm->form_teacher_user_id;
-        DB::transaction(function () use ($arm, $user, $actor, $previousTeacherId): void {
-            $arm->update(['form_teacher_user_id' => $user->id]);
-            app(AuditRecorder::class)->record($actor, 'form_teacher_assigned', $arm, [
-                'class_arm_id' => $arm->id,
-                'previous_form_teacher_user_id' => $previousTeacherId,
-                'form_teacher_user_id' => $user->id,
-            ]);
-        });
+        Gate::forUser($actor)->authorize('manage_attendance');
+        app(SectionAccess::class)->assertClassArm($actor, $armId);
 
-        return $arm;
+        return DB::transaction(function () use ($armId, $userId, $actor): ClassArm {
+            $arm = ClassArm::with('schoolClass')->lockForUpdate()->findOrFail($armId);
+            $user = User::find($userId);
+            $section = app(SectionAccess::class)->sectionForArm($arm->id);
+            $allowOtherTeacher = $actor->can('view_all_sections');
+            if (! $user || ! $section || ! app(SectionTeacherDirectory::class)->isEligible($user, $section->id, SectionTeacherDirectory::FORM_PERMISSION, $allowOtherTeacher)) {
+                throw ValidationException::withMessages(['user_id' => 'Choose an active staff member allowed for this section.']);
+            }
+
+            $previousTeacherId = $arm->form_teacher_user_id;
+            if ((int) $previousTeacherId === (int) $user->id) {
+                return $arm;
+            }
+
+            $arm->update(['form_teacher_user_id' => $user->id]);
+            $action = $previousTeacherId ? 'class_manager_changed' : 'class_manager_assigned';
+            app(AuditRecorder::class)->record($actor, $action, $arm, [
+                'class_arm_id' => $arm->id,
+                'previous_class_manager_user_id' => $previousTeacherId,
+                'class_manager_user_id' => $user->id,
+            ], 'Academics', $previousTeacherId ? 'Changed the Class manager.' : 'Assigned the Class manager.');
+
+            $label = app(TeacherFacingLabel::class)->arm($arm->schoolClass?->name, $arm->name);
+            $url = route('academics.class-managers.index', [], false);
+            app(InAppNotifications::class)->send([$user->id], 'Class manager assignment', "You are now the Class manager for {$label}.", $url);
+            if ($previousTeacherId) {
+                app(InAppNotifications::class)->send([(int) $previousTeacherId], 'Class manager assignment changed', "You are no longer the Class manager for {$label}.", $url);
+            }
+
+            return $arm->refresh()->load(['schoolClass', 'formTeacher']);
+        });
+    }
+
+    public function unassign(int $armId, User $actor): ClassArm
+    {
+        Gate::forUser($actor)->authorize('manage_attendance');
+        app(SectionAccess::class)->assertClassArm($actor, $armId);
+
+        return DB::transaction(function () use ($armId, $actor): ClassArm {
+            $arm = ClassArm::with('schoolClass')->lockForUpdate()->findOrFail($armId);
+            $previousTeacherId = $arm->form_teacher_user_id;
+            if (! $previousTeacherId) {
+                return $arm;
+            }
+
+            $arm->update(['form_teacher_user_id' => null]);
+            app(AuditRecorder::class)->record($actor, 'class_manager_unassigned', $arm, [
+                'class_arm_id' => $arm->id,
+                'previous_class_manager_user_id' => $previousTeacherId,
+                'class_manager_user_id' => null,
+            ], 'Academics', 'Unassigned the Class manager.');
+
+            $label = app(TeacherFacingLabel::class)->arm($arm->schoolClass?->name, $arm->name);
+            app(InAppNotifications::class)->send(
+                [(int) $previousTeacherId],
+                'Class manager assignment changed',
+                "You are no longer the Class manager for {$label}.",
+                route('academics.class-managers.index', [], false),
+            );
+
+            return $arm->refresh()->load(['schoolClass', 'formTeacher']);
+        });
     }
 
     public function assertMayMark(ClassArm $arm, User $actor): void

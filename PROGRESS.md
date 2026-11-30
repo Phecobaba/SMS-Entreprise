@@ -66,9 +66,20 @@ number. Passwords are never stored in this repository.
 
 ## In Progress
 
-- None.
-
 ## Completed
+
+- **R2.2 — Assign Class manager page and menu-hover readability (completed
+  2026-11-30).** Academics now has the single Admin/scoped-Head assignment,
+  change and unassignment page for armed and armless Classes; Attendance shows
+  the current manager read-only and links to it. Changes preserve Result rows,
+  preview current-Term Draft/Submitted/Returned counts, write audit entries and
+  notify incoming/outgoing managers. Teacher and Bursar direct access is
+  refused. Shared sidebar, drawer and phone navigation now use readable hover,
+  focus, active and disabled states. The PHP 8.2 suite passed **357 tests / 4,284
+  assertions**; Pint, `git diff --check` and the production Vite build passed.
+  The proven QA server passed desktop/tablet/phone checks with no horizontal
+  overflow or sub-44px controls, and all QA data and browser artifacts were
+  removed. No migration was required. Definition of Done met.
 
 - **R2.1 — visual fix pass (completed 2026-11-29).** Signed-in branding now
   uses the accessible transparent lockup or mark without adjacent school-name
@@ -2117,6 +2128,9 @@ Phase 4 exit criteria are verified below for historical handoff context.
 
 ## Decisions Log
 
+| 2026-11-30 | **Assign Class manager** is the one assignment/change/unassignment page, under Academics for Admin and scoped Heads. Attendance shows the manager read-only and links to this page; Teachers and Bursars are refused. Visible Arms remain separate rows, while an armless Class uses its existing hidden whole-class group without exposing the internal name. | Makes a daily academic responsibility discoverable without duplicating the existing `FormTeacherAssignments` rules or storage. | Owner decisions: R2.2 |
+| 2026-11-30 | Changing or unassigning a Class manager never changes Result rows. The page previews current-Term Draft, Submitted and Returned counts and explains who retains access; assignment changes are audited and notify both the incoming and outgoing manager in app. | Preserves Result history while making the immediate access and notification consequence clear before confirmation. | Owner decisions: R2.2 |
+| 2026-11-30 | Shared navigation hover and keyboard-focus states keep light text on a lighter slate overlay, inherit icon colour, retain the yellow active state with dark text, and apply consistently to sidebar/drawer, account/sign-out and phone tabs. | Fixes unreadable hover text through shared shell tokens rather than page-specific colours. | Owner decisions: R2.2 |
 | 2026-11-29 | Logo areas use only the accessible transparent Oakfield lockup (or the mark where the lockup is too narrow); adjacent visible school-name text is removed. The sidebar has a fixed non-shrinking width, the content column may shrink, and wide grids scroll inside their own container. | Supersedes the earlier visible-name rule only inside logo areas and prevents the one-letter-per-line shell failure. | Owner decisions: R2.1 |
 | 2026-11-29 | Sign-in, forgot-password, reset-password and first-time password pages use the existing school-building WebP under a slate overlay with the transparent logo; the public Apply page is unchanged. | Gives every authentication page one consistent lightweight identity without changing the public admissions flow. | Owner decisions: R2.1 |
 | 2026-11-29 | Result score pages use compact whole-or-half display, live total/grade, a counter based on any entered score, and visibly locked Submitted/Approved rows. | Aligns the existing server-authoritative workflow with the approved entry references without changing permissions or state transitions. | Owner decisions: R2.1 |

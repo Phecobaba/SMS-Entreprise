@@ -287,29 +287,29 @@ class AttendanceSessionsTest extends TestCase
         $this->post(route('attendance.mark', $f['armA']), [
             'date' => $date, 'session' => 'Morning', 'statuses' => $statuses,
         ])->assertSessionHasErrors('class_arm_id');
-        $this->post(route('attendance.form-teachers.store'), [
+        $this->post(route('academics.class-managers.store'), [
             'class_arm_id' => $f['armA']->id, 'user_id' => $replacement->id,
         ])->assertForbidden();
 
         $this->actingAs($f['head'])->get(route('attendance.index'))->assertOk();
         foreach ([$outsideTeacher, $inactiveTeacher, $nonTeacher] as $candidate) {
-            $this->post(route('attendance.form-teachers.store'), [
+            $this->post(route('academics.class-managers.store'), [
                 'class_arm_id' => $f['armA']->id, 'user_id' => $candidate->id,
             ])->assertSessionHasErrors('user_id');
         }
-        $this->post(route('attendance.form-teachers.store'), [
+        $this->post(route('academics.class-managers.store'), [
             'class_arm_id' => $f['armB']->id, 'user_id' => $replacement->id,
         ])->assertForbidden();
-        $this->post(route('attendance.form-teachers.store'), [
+        $this->post(route('academics.class-managers.store'), [
             'class_arm_id' => $f['armA']->id, 'user_id' => $replacement->id,
         ])->assertSessionHasNoErrors();
 
         $this->tenant($f);
         $this->assertSame($replacement->id, $f['armA']->fresh()->form_teacher_user_id);
-        $audit = AuditLog::where('action', 'form_teacher_assigned')->firstOrFail();
+        $audit = AuditLog::where('action', 'class_manager_changed')->firstOrFail();
         $this->assertSame($f['head']->id, $audit->user_id);
-        $this->assertSame($f['teacher']->id, $audit->metadata['previous_form_teacher_user_id']);
-        $this->assertSame($replacement->id, $audit->metadata['form_teacher_user_id']);
+        $this->assertSame($f['teacher']->id, $audit->metadata['previous_class_manager_user_id']);
+        $this->assertSame($replacement->id, $audit->metadata['class_manager_user_id']);
 
         $this->actingAs($f['teacher'])->get(route('attendance.day', $f['armA']))
             ->assertSessionHasErrors('class_arm_id');

@@ -3,6 +3,7 @@
 use App\Modules\Academics\Http\Controllers\AcademicAssignmentController;
 use App\Modules\Academics\Http\Controllers\AcademicConfigurationController;
 use App\Modules\Academics\Http\Controllers\AcademicStructureController;
+use App\Modules\Academics\Http\Controllers\ClassManagerController;
 use App\Modules\Admissions\Http\Controllers\AdmissionController;
 use App\Modules\Admissions\Http\Controllers\ApplicationAdminController;
 use App\Modules\Admissions\Http\Controllers\ExamSessionController;
@@ -367,6 +368,12 @@ Route::middleware('auth')->prefix('academics')->name('academics.')->group(functi
     Route::delete('/class-subjects/{assignment}', [AcademicConfigurationController::class, 'detachSubject'])->name('class-subjects.destroy');
 });
 
+Route::middleware(['auth', 'can:manage_attendance'])->prefix('academics/class-managers')->name('academics.class-managers.')->group(function (): void {
+    Route::get('/', [ClassManagerController::class, 'index'])->name('index');
+    Route::post('/', [ClassManagerController::class, 'store'])->name('store');
+    Route::delete('/{arm}', [ClassManagerController::class, 'destroy'])->name('destroy');
+});
+
 Route::middleware(['auth', 'can:manage_academics'])->prefix('academics')->name('academics.')->group(function (): void {
     Route::get('/', [AcademicStructureController::class, 'sections'])->name('index');
     Route::get('/sessions', [AcademicConfigurationController::class, 'sessions'])->name('sessions.index');
@@ -392,7 +399,6 @@ Route::middleware(['auth', 'can:mark_attendance'])->prefix('attendance')->name('
 });
 Route::get('/attendance/alerts', [AttendanceController::class, 'alerts'])->middleware(['auth', 'can:view_attendance_alerts'])->name('attendance.alerts');
 Route::middleware(['auth', 'can:manage_attendance'])->prefix('attendance')->name('attendance.')->group(function (): void {
-    Route::post('/form-teachers', [AttendanceController::class, 'assign'])->name('form-teachers.store');
     Route::get('/settings', [AttendanceController::class, 'settings'])->name('settings');
     Route::put('/settings/{section}', [AttendanceController::class, 'updateSettings'])->name('settings.update');
     Route::post('/settings/{section}/not-held', [AttendanceController::class, 'markNotHeld'])->name('not-held.store');

@@ -7,7 +7,6 @@ use App\Modules\Academics\Models\Section;
 use App\Modules\Academics\Services\ClassArmDirectory;
 use App\Modules\Academics\Services\FormTeacherAssignments;
 use App\Modules\Academics\Services\SectionAccess;
-use App\Modules\Academics\Services\SectionTeacherDirectory;
 use App\Modules\Admissions\Services\StudentDirectory;
 use App\Modules\Attendance\Models\AttendanceSessionNotHeld;
 use App\Modules\Attendance\Services\AttendanceService;
@@ -18,16 +17,10 @@ use Illuminate\View\View;
 
 class AttendanceController extends Controller
 {
-    public function index(Request $request, FormTeacherAssignments $assignments, StudentDirectory $students, SectionTeacherDirectory $teachers): View
+    public function index(Request $request, FormTeacherAssignments $assignments, StudentDirectory $students): View
     {
         abort_unless($request->user()->can('mark_attendance') || $request->user()->can('manage_attendance'), 403);
         $arms = $assignments->armsFor($request->user());
-
-        $candidateGroups = collect();
-        if (Gate::allows('manage_attendance')) {
-            $candidateGroups = $arms->map(fn ($arm) => $arm->schoolClass?->level?->section_id)->filter()->unique()
-                ->mapWithKeys(fn ($sectionId): array => [(int) $sectionId => $teachers->candidates((int) $sectionId, SectionTeacherDirectory::FORM_PERMISSION, $request->user()->can('view_all_sections'))]);
-        }
 
         $counts = $students->countsByArmIds($arms->pluck('id')->all());
 
@@ -35,7 +28,6 @@ class AttendanceController extends Controller
             'arms' => $arms,
             'counts' => $counts,
             'sessionStates' => app(AttendanceService::class)->armSessionStates($arms->getCollection(), today('Africa/Lagos')->toDateString(), $counts),
-            'formTeacherCandidateGroups' => $candidateGroups,
             'today' => today('Africa/Lagos')->toDateString(),
         ]);
     }
@@ -78,15 +70,6 @@ class AttendanceController extends Controller
 
         return redirect()->route('attendance.day', ['arm' => $arm, 'date' => $data['date'], 'session' => $data['session']])
             ->with('status', $data['session'].' is locked. Attendance can no longer be changed.');
-    }
-
-    public function assign(Request $request, FormTeacherAssignments $assignments): RedirectResponse
-    {
-        $data = $request->validate(['class_arm_id' => ['required', 'integer'], 'user_id' => ['required', 'integer']]);
-        app(SectionAccess::class)->assertClassArm($request->user(), (int) $data['class_arm_id']);
-        $assignments->assign((int) $data['class_arm_id'], (int) $data['user_id'], $request->user());
-
-        return redirect()->route('attendance.index')->with('status', 'Class manager assigned.');
     }
 
     public function alerts(Request $request, AttendanceService $attendance, ClassArmDirectory $arms): View
