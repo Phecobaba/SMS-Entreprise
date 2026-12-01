@@ -17,6 +17,7 @@
 /public/build
 /public/hot
 /public/storage
+/release-manifest.txt
 /.tmp-chrome-*/
 /.tmp-edge-*/
 /*.zip
