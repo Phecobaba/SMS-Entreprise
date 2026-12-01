@@ -42,11 +42,10 @@ Do not run `migrate` solely for this release.
    /opt/alt/php82/usr/bin/php artisan migrate --force
    ```
 
-7. Clear and rebuild Laravel caches:
+7. Clear Laravel caches before generating the comparison manifest:
 
    ```bash
    /opt/alt/php82/usr/bin/php artisan optimize:clear
-   /opt/alt/php82/usr/bin/php artisan optimize
    ```
 
 ## Prove the server files match
@@ -68,6 +67,12 @@ php tools/compare-manifests.php release-manifest.txt C:\path\to\server-release-m
 The final line must be `IDENTICAL`. If it is `DIFFERENT`, do not assume the
 deployment is complete: use the listed paths to replace missing or stale
 files, regenerate the server manifest and compare again.
+
+After the manifests are identical, rebuild Laravel's production caches:
+
+```bash
+/opt/alt/php82/usr/bin/php artisan optimize
+```
 
 The manifest contains file paths and SHA-256 hashes only. It does not read
 `.env`, storage, databases, logs, uploaded files, dependencies, tests or docs.
