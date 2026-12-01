@@ -361,9 +361,10 @@ const bootResultScoreGrids = () => {
             const summary = row.querySelector('.sum');
             const totalCell = row.querySelector('.tot');
             const gradeCell = row.querySelector('.gr');
-            if (summary) summary.textContent = entered ? `Total ${displayScore(total)}` : 'Not entered';
+            const rowGrade = entered ? grade(total) : '';
+            if (summary) summary.textContent = entered ? `Total ${displayScore(total)}${rowGrade ? ` · ${rowGrade}` : ''}` : 'Not entered';
             if (totalCell) totalCell.textContent = entered ? displayScore(total) : '';
-            if (gradeCell) gradeCell.textContent = entered ? grade(total) : '';
+            if (gradeCell) gradeCell.textContent = rowGrade;
         };
         const updateCount = () => {
             const rows = [...grid.querySelectorAll('[data-score-row]')];
@@ -416,6 +417,68 @@ const bootResultScoreGrids = () => {
     });
 };
 
+const bootTeacherAssignmentGrids = () => {
+    document.querySelectorAll('[data-teacher-assignment-grid]').forEach((form) => {
+        if (form.dataset.ready) return;
+        form.dataset.ready = 'true';
+        const boxes = [...form.querySelectorAll('[data-grid-pair]')];
+        const original = new Set(JSON.parse(form.dataset.originalPairs || '[]').map(String));
+        const summary = form.querySelector('[data-grid-summary]');
+        const warning = form.querySelector('[data-grid-warning]');
+        const update = () => {
+            const selected = new Set(boxes.filter((box) => box.checked).map((box) => box.value));
+            const adding = [...selected].filter((key) => !original.has(key)).length;
+            const removed = boxes.filter((box) => original.has(box.value) && !box.checked);
+            if (summary) summary.textContent = `Adding ${adding}, removing ${removed.length}`;
+            const affected = removed.reduce((total, box) => total + Number(box.dataset.resultCount || 0), 0);
+            if (warning) {
+                warning.hidden = affected === 0;
+                warning.textContent = `${affected} current-term Draft, Submitted or Returned result${affected === 1 ? '' : 's'} stay on record after removal.`;
+            }
+        };
+        form.addEventListener('change', (event) => { if (event.target.matches('[data-grid-pair]')) update(); });
+        form.addEventListener('click', (event) => {
+            const row = event.target.closest('[data-grid-row]');
+            const column = event.target.closest('[data-grid-column]');
+            const clear = event.target.closest('[data-grid-clear]');
+            if (!row && !column && !clear) return;
+            const matching = clear ? boxes : boxes.filter((box) => row ? box.dataset.subjectId === row.dataset.gridRow : box.dataset.classId === column.dataset.gridColumn);
+            const next = clear ? false : matching.some((box) => !box.checked);
+            matching.forEach((box) => { box.checked = next; });
+            update();
+        });
+        update();
+    });
+};
+
+const bootExclusiveDetails = () => {
+    document.querySelectorAll('[data-exclusive-details]').forEach((container) => {
+        if (container.dataset.ready) return;
+        container.dataset.ready = 'true';
+        container.querySelectorAll('details').forEach((details) => {
+            details.addEventListener('toggle', () => {
+                if (!details.open) return;
+                container.querySelectorAll('details[open]').forEach((other) => { if (other !== details) other.open = false; });
+            });
+        });
+        container.addEventListener('click', (event) => {
+            const close = event.target.closest('[data-details-close]');
+            if (!close) return;
+            event.preventDefault();
+            const details = close.closest('details');
+            details.open = false;
+            details.querySelector('summary')?.focus();
+        });
+        container.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape') return;
+            const details = event.target.closest('details[open]');
+            if (!details) return;
+            details.open = false;
+            details.querySelector('summary')?.focus();
+        });
+    });
+};
+
 const bootOakUi = () => {
     document.querySelectorAll('[data-ticker]').forEach(startTicker);
     bootAssignmentForms();
@@ -426,6 +489,8 @@ const bootOakUi = () => {
     bootSheetOpeners();
     bootPriorityAAcademics();
     bootResultScoreGrids();
+    bootTeacherAssignmentGrids();
+    bootExclusiveDetails();
 };
 document.addEventListener('DOMContentLoaded', bootOakUi);
 document.addEventListener('livewire:navigated', bootOakUi);

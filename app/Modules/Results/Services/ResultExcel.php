@@ -3,9 +3,9 @@
 namespace App\Modules\Results\Services;
 
 use App\Modules\CBT\Models\Exam;
-use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
+use App\Modules\Core\Services\CurrentSchoolProfile;
 use App\Modules\Core\Services\ExcelIdentity;
 use App\Modules\Core\Services\SchoolExcel;
 use App\Modules\Core\TenantContext;
@@ -22,6 +22,7 @@ use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Style\Protection;
+use PhpOffice\PhpSpreadsheet\Worksheet\Drawing;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class ResultExcel
@@ -29,6 +30,14 @@ class ResultExcel
     public const VERSION = 'oakfield-results-1';
 
     private const EXPIRY_MINUTES = 30;
+
+    private bool $schoolProfileLoaded = false;
+
+    private array $schoolProfile = [];
+
+    private bool $logoPathLoaded = false;
+
+    private ?string $logoPath = null;
 
     public function subjectTemplate(User $actor, int $classId, int $subjectId): array
     {
@@ -41,7 +50,7 @@ class ResultExcel
         if (! $context['term']) {
             throw ValidationException::withMessages(['term' => 'No current Term is configured.']);
         }
-        $template = app(ResultTemplateResolver::class)->forClassArm($armId);
+        $template = app(ResultTemplateResolver::class)->forClassArm($armId)?->loadMissing(['components.component', 'scheme.bands']);
         if (! $template || $template->components->isEmpty()) {
             $className = $context['arm']->schoolClass?->name ?? 'this class';
             throw ValidationException::withMessages([
@@ -55,13 +64,35 @@ class ResultExcel
         $book->removeSheetByIndex(0);
         $identityRows = [];
         $usedNames = [];
+        $context['template'] = $template;
+        $context['cbtComponentKeys'] = Exam::where('class_id', $context['arm']->class_id)
+            ->where('term_id', $context['term']->id)
+            ->whereNotNull('assessment_component_id')
+            ->whereIn('subject_id', $context['subjects']->pluck('id'))
+            ->whereHas('type', fn ($query) => $query->where('feeds_results', true))
+            ->get(['subject_id', 'assessment_component_id'])
+            ->mapWithKeys(fn (Exam $exam): array => [$exam->subject_id.':'.$exam->assessment_component_id => true]);
+        $prototype = new Worksheet($book, '_pupil_template');
+        $book->addSheet($prototype);
+        $prototypeContext = array_merge($context, [
+            'student' => $context['students']->first(),
+            'results' => collect(),
+        ]);
+        $discardedIdentity = [];
+        $this->buildPupilSheet($prototype, $prototypeContext, $discardedIdentity, false);
         foreach ($context['students'] as $index => $student) {
             $name = $this->tabName($student->user?->name ?? 'Pupil '.$student->id, $index + 1, $usedNames);
-            $sheet = new Worksheet($book, $name);
+            $sheet = clone $prototype;
+            $sheet->setTitle($name);
             $book->addSheet($sheet);
-            $pupilContext = app(ResultEntryGrid::class)->pupil($actor, $armId, $student->id);
-            $this->buildPupilSheet($sheet, $pupilContext, $identityRows);
+            $this->addLogo($sheet);
+            $pupilContext = array_merge($context, [
+                'student' => $student,
+                'results' => $context['results']->get($student->id, collect())->keyBy('subject_id'),
+            ]);
+            $this->populatePupilScores($sheet, $pupilContext, $identityRows);
         }
+        $book->removeSheetByIndex(0);
         $sectionName = $context['arm']->schoolClass?->level?->section?->name ?? '';
         $book->getProperties()->setTitle($context['armLabel'].' class results · '.$context['term']->name);
         app(SchoolExcel::class)->addInstructions($book, [
@@ -164,10 +195,16 @@ class ResultExcel
             $headers[] = $entry->component->name.' ('.app(SchoolExcel::class)->number($entry->component->max_score).')';
         }
         $headers[] = 'Status';
-        $sheet->fromArray($headers, null, 'A1');
+        $headerRow = $this->schoolHeader(
+            $sheet,
+            count($headers),
+            $this->termTitle($context['term']),
+            $context['pairLabel'],
+        );
+        $sheet->fromArray($headers, null, 'A'.$headerRow);
         $identityRows = [];
         foreach ($context['students'] as $rowIndex => $student) {
-            $row = $rowIndex + 2;
+            $row = $rowIndex + $headerRow + 1;
             $sheet->setCellValueExplicit('A'.$row, app(SchoolExcel::class)->safeText($student->user?->name ?? 'Pupil'), DataType::TYPE_STRING);
             $result = $context['resultsByStudent']->get($student->id);
             $items = $result?->items?->keyBy('assessment_component_id') ?? collect();
@@ -196,7 +233,7 @@ class ResultExcel
             }
         }
         $lastColumn = Coordinate::stringFromColumnIndex(count($headers));
-        app(SchoolExcel::class)->styleTable($sheet, 'A1:'.$lastColumn.max(2, $context['students']->count() + 1));
+        app(SchoolExcel::class)->styleTable($sheet, 'A'.$headerRow.':'.$lastColumn.max($headerRow + 1, $context['students']->count() + $headerRow), $headerRow);
         $sheet->getColumnDimension('A')->setWidth(31);
         for ($index = 2; $index <= count($headers); $index++) {
             $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($index))->setWidth($index === count($headers) ? 14 : 12);
@@ -221,23 +258,38 @@ class ResultExcel
         return app(SchoolExcel::class)->download($book, Str::slug($context['pairLabel'].' '.$context['term']->name).'-scores.xlsx');
     }
 
-    private function buildPupilSheet(Worksheet $sheet, array $context, array &$identityRows): void
+    private function buildPupilSheet(Worksheet $sheet, array $context, array &$identityRows, bool $includeLogo = true): void
     {
-        $setting = SchoolSetting::first();
-        $sheet->mergeCells('A1:J1')->setCellValue('A1', app(SchoolExcel::class)->safeText($setting?->school?->name ?? config('app.name')));
-        $sheet->mergeCells('A2:J2')->setCellValue('A2', app(SchoolExcel::class)->safeText((string) ($setting?->address ?? '')));
-        $sheet->setCellValue('A4', 'Pupil')->setCellValue('B4', app(SchoolExcel::class)->safeText($context['student']->user?->name ?? 'Pupil'));
-        $sheet->setCellValue('D4', 'Class')->setCellValue('E4', app(SchoolExcel::class)->safeText($context['armLabel']));
-        $sheet->setCellValue('G4', 'Term')->setCellValue('H4', app(SchoolExcel::class)->safeText($context['term']?->name ?? ''));
-        $sheet->setCellValue('I4', 'Session')->setCellValue('J4', app(SchoolExcel::class)->safeText($context['term']?->session?->name ?? ''));
-        $components = $context['subjects']->isNotEmpty()
-            ? app(ResultTemplateResolver::class)->forClassArm($context['arm']->id)?->components ?? collect() : collect();
-        $headers = ['Subject', ...$components->pluck('component.name')->all(), 'Total', 'Grade', "Teacher's comment", 'Status'];
-        $headerRow = 6;
+        $components = $context['subjects']->isNotEmpty() ? $context['template']->components : collect();
+        $subjectTotal = max(1, (float) $context['arm']->schoolClass?->level?->section?->result_subject_total);
+        $headers = ['Subject'];
+        foreach ($components as $entry) {
+            $headers[] = $entry->component->name.' ('.app(SchoolExcel::class)->number($entry->component->max_score).')';
+        }
+        $headers[] = 'Total Score ('.app(SchoolExcel::class)->number($subjectTotal).')';
+        $headers[] = 'Subject Average (%)';
+        $headers[] = 'Grade';
+        $headers[] = "Teacher's comment";
+        $lastColumnNumber = count($headers);
+        $lastColumn = Coordinate::stringFromColumnIndex($lastColumnNumber);
+        $headerRow = $this->schoolHeader($sheet, $lastColumnNumber, $this->termTitle($context['term']), null, $includeLogo) + 3;
+        $sheet->setCellValue('A7', 'Student Name')->mergeCells('B7:C7')
+            ->setCellValue('B7', app(SchoolExcel::class)->safeText($context['student']?->user?->name ?? 'Pupil'));
+        $sheet->setCellValue('D7', 'Class')->mergeCells('E7:'.$lastColumn.'7')
+            ->setCellValue('E7', app(SchoolExcel::class)->safeText($context['armLabel']));
+        $sheet->setCellValue('A8', 'Class Population')->setCellValue('B8', $context['students']->count());
+        $sheet->setCellValue('C8', 'Student Average')->setCellValue('D8', '');
+        $sheet->setCellValue('E8', 'Overall Student Grade')->mergeCells('F8:'.$lastColumn.'8')->setCellValue('F8', '');
+        $sheet->getStyle('A7:'.$lastColumn.'8')->getFont()->setName('Bahnschrift Condensed')->setSize(9);
+        foreach (['A7', 'D7', 'A8', 'C8', 'E8'] as $cell) {
+            $sheet->getStyle($cell)->getFont()->setBold(true);
+        }
         $sheet->fromArray($headers, null, 'A'.$headerRow);
         $row = $headerRow + 1;
         $lastGroup = null;
         $scoreRows = [];
+        $template = $context['template'];
+        $bands = $template?->scheme?->bands?->sortBy('min_score')->values() ?? collect();
         foreach ($context['subjects'] as $subject) {
             if (filled($subject->group_label) && $subject->group_label !== $lastGroup) {
                 $sheet->setCellValue('A'.$row, app(SchoolExcel::class)->safeText($subject->group_label));
@@ -250,15 +302,13 @@ class ResultExcel
             $result = $context['results']->get($subject->id);
             $items = $result?->items?->keyBy('assessment_component_id') ?? collect();
             $componentColumns = [];
-            $rowLocked = false;
             foreach ($components as $componentIndex => $entry) {
                 $column = Coordinate::stringFromColumnIndex($componentIndex + 2);
                 $cell = $column.$row;
                 $componentColumns[] = $cell;
                 $componentId = $entry->assessment_component_id;
                 $locked = in_array($result?->status, ['Submitted', 'Approved'], true)
-                    || $this->isCbtComponent($context['arm']->class_id, $subject->id, $context['term']->id, $componentId);
-                $rowLocked = $rowLocked || $locked;
+                    || $context['cbtComponentKeys']->has($subject->id.':'.$componentId);
                 if ($items->has($componentId)) {
                     $sheet->setCellValue($cell, (float) $items[$componentId]->score);
                 }
@@ -273,37 +323,118 @@ class ResultExcel
                 $identityRows[] = [$sheet->getTitle(), $context['student']->id, $subject->id, $componentId, $cell, $entry->component->max_score, $locked ? 'locked' : ''];
             }
             $totalColumn = Coordinate::stringFromColumnIndex(count($components) + 2);
-            $gradeColumn = Coordinate::stringFromColumnIndex(count($components) + 3);
-            $commentColumn = Coordinate::stringFromColumnIndex(count($components) + 4);
-            $sheet->setCellValue($totalColumn.$row, '=SUM('.$componentColumns[0].':'.end($componentColumns).')');
-            $scheme = app(ResultTemplateResolver::class)->forClassArm($context['arm']->id)?->scheme;
-            $bands = $scheme?->bands()->orderBy('min_score')->get() ?? collect();
-            $subjectTotal = max(1, (float) $context['arm']->schoolClass?->level?->section?->result_subject_total);
-            $percentage = 'ROUND('.$totalColumn.$row.'/'.$subjectTotal.'*100,0)';
-            $sheet->setCellValue($gradeColumn.$row, $this->bandFormula($percentage, $bands, 'grade'));
-            $sheet->setCellValue($commentColumn.$row, $this->bandFormula($percentage, $bands, 'remark'));
-            if ($rowLocked) {
-                $statusCell = Coordinate::stringFromColumnIndex(count($headers)).$row;
-                $sheet->setCellValue($statusCell, 'Locked');
-                $sheet->getStyle($statusCell)->getFont()->setItalic(true);
-            }
+            $averageColumn = Coordinate::stringFromColumnIndex(count($components) + 3);
+            $gradeColumn = Coordinate::stringFromColumnIndex(count($components) + 4);
+            $commentColumn = Coordinate::stringFromColumnIndex(count($components) + 5);
+            $componentRange = $componentColumns[0].':'.end($componentColumns);
+            $sheet->setCellValue($totalColumn.$row, '=IF(COUNT('.$componentRange.')=0,"",SUM('.$componentRange.'))');
+            $sheet->setCellValue($averageColumn.$row, '=IF('.$totalColumn.$row.'="","",ROUND('.$totalColumn.$row.'/'.$subjectTotal.'*100,1))');
+            $sheet->getStyle($averageColumn.$row)->getNumberFormat()->setFormatCode('0.0');
+            $roundedPercentage = 'ROUND('.$averageColumn.$row.',0)';
+            $sheet->setCellValue($gradeColumn.$row, $this->bandFormula($roundedPercentage, $bands, 'grade', $averageColumn.$row));
+            $sheet->setCellValue($commentColumn.$row, $this->bandFormula($roundedPercentage, $bands, 'remark', $averageColumn.$row));
             $row++;
         }
         $totalColumn = Coordinate::stringFromColumnIndex(count($components) + 2);
-        $sheet->setCellValue('A'.$row, 'Overall student score')->setCellValue($totalColumn.$row, '=SUM('.implode(',', array_map(fn ($scoreRow) => $totalColumn.$scoreRow, $scoreRows)).')');
+        $averageColumn = Coordinate::stringFromColumnIndex(count($components) + 3);
+        $gradeColumn = Coordinate::stringFromColumnIndex(count($components) + 4);
+        $totalReferences = implode(',', array_map(fn ($scoreRow) => $totalColumn.$scoreRow, $scoreRows));
+        $averageReferences = implode(',', array_map(fn ($scoreRow) => $averageColumn.$scoreRow, $scoreRows));
+        $sheet->setCellValue('A'.$row, 'Overall student score')->setCellValue($totalColumn.$row, $scoreRows === [] ? '=""' : '=IF(COUNT('.$totalReferences.')=0,"",SUM('.$totalReferences.'))');
         app(SchoolExcel::class)->styleGroupRow($sheet, $row, count($headers));
         $row++;
-        $sheet->setCellValue('A'.$row, 'Student average')->setCellValue($totalColumn.$row, '=IFERROR(AVERAGE('.implode(',', array_map(fn ($scoreRow) => $totalColumn.$scoreRow, $scoreRows)).'),0)');
+        $averageRow = $row;
+        $averageCell = $averageColumn.$row;
+        $sheet->setCellValue('A'.$row, 'Student average')->setCellValue($averageCell, $scoreRows === [] ? '=""' : '=IF(COUNT('.$averageReferences.')=0,"",ROUND(AVERAGE('.$averageReferences.'),1))');
+        $sheet->getStyle($averageCell)->getNumberFormat()->setFormatCode('0.0');
         app(SchoolExcel::class)->styleGroupRow($sheet, $row, count($headers));
-        app(SchoolExcel::class)->styleTable($sheet, 'A'.$headerRow.':'.Coordinate::stringFromColumnIndex(count($headers)).$row, $headerRow);
-        $sheet->getStyle('A1:J2')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFA5A5A5');
-        $sheet->getStyle('A1:J2')->getFont()->setBold(true)->setName('Bahnschrift Condensed');
+        $row++;
+        $gradeCell = $gradeColumn.$row;
+        $sheet->setCellValue('A'.$row, 'Overall student grade')
+            ->setCellValue($gradeCell, $this->bandFormula('ROUND('.$averageCell.',0)', $bands, 'grade', $averageCell));
+        app(SchoolExcel::class)->styleGroupRow($sheet, $row, count($headers));
+        $sheet->setCellValue('D8', '='.$averageCell)->setCellValue('F8', '='.$gradeCell);
+        $sheet->getStyle('D8')->getNumberFormat()->setFormatCode('0.0');
+        app(SchoolExcel::class)->styleTable($sheet, 'A'.$headerRow.':'.$lastColumn.$row, $headerRow);
+
+        $row += 2;
+        $sheet->setCellValue('A'.$row, 'Grading key')->setCellValue('B'.$row, 'Grade')->setCellValue('C'.$row, "Teacher's comment");
+        $sheet->getStyle('A'.$row.':C'.$row)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFA5A5A5');
+        $sheet->getStyle('A'.$row.':C'.$row)->getFont()->setBold(true)->setName('Bahnschrift Condensed');
+        foreach ($bands as $band) {
+            $row++;
+            $sheet->fromArray([
+                app(SchoolExcel::class)->number($band->min_score).'–'.app(SchoolExcel::class)->number($band->max_score),
+                $band->grade,
+                $band->remark,
+            ], null, 'A'.$row);
+        }
+        $row += 2;
+        $sheet->setCellValue('A'.$row, "Class manager's comment:")->mergeCells('B'.$row.':'.$lastColumn.$row);
+        $sheet->getRowDimension($row)->setRowHeight(28);
+        $row += 2;
+        $sheet->setCellValue('A'.$row, "Head's comment:")->mergeCells('B'.$row.':'.$lastColumn.$row);
+        $sheet->getRowDimension($row)->setRowHeight(28);
+        $row += 2;
+        $sheet->setCellValue('A'.$row, 'Class manager signature/date: ____________________')
+            ->mergeCells('A'.$row.':'.Coordinate::stringFromColumnIndex(max(3, (int) floor($lastColumnNumber / 2))).$row);
+        $sheet->setCellValue(Coordinate::stringFromColumnIndex(max(4, (int) floor($lastColumnNumber / 2) + 1)).$row, 'Head signature/date: ____________________')
+            ->mergeCells(Coordinate::stringFromColumnIndex(max(4, (int) floor($lastColumnNumber / 2) + 1)).$row.':'.$lastColumn.$row);
+        $sheet->getStyle('A'.$headerRow.':'.$lastColumn.$row)->getFont()->setName('Bahnschrift Condensed')->setSize(9);
         $sheet->getColumnDimension('A')->setWidth(31);
         for ($column = 2; $column <= count($headers); $column++) {
-            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($column))->setWidth($column === count($headers) ? 23 : 8);
+            $width = $column === count($headers) ? 23 : ($column >= count($components) + 2 ? 12 : 9);
+            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($column))->setWidth($width);
         }
         $sheet->freezePane('A'.($headerRow + 1));
+        $sheet->getPageSetup()->setFitToHeight(1);
+        $sheet->getPageSetup()->setPrintArea('A1:'.$lastColumn.$row);
         $sheet->getProtection()->setSheet(true);
+    }
+
+    private function populatePupilScores(Worksheet $sheet, array $context, array &$identityRows): void
+    {
+        $sheet->setCellValue('B7', app(SchoolExcel::class)->safeText($context['student']?->user?->name ?? 'Pupil'));
+        $components = $context['template']->components;
+        $results = $context['results'];
+        $row = 11;
+        $lastGroup = null;
+
+        foreach ($context['subjects'] as $subject) {
+            if (filled($subject->group_label) && $subject->group_label !== $lastGroup) {
+                $lastGroup = $subject->group_label;
+                $row++;
+            }
+
+            $result = $results->get($subject->id);
+            $items = $result?->items?->keyBy('assessment_component_id') ?? collect();
+            foreach ($components as $componentIndex => $entry) {
+                $cell = Coordinate::stringFromColumnIndex($componentIndex + 2).$row;
+                $componentId = $entry->assessment_component_id;
+                $locked = in_array($result?->status, ['Submitted', 'Approved'], true)
+                    || $context['cbtComponentKeys']->has($subject->id.':'.$componentId);
+
+                $sheet->setCellValue($cell, $items->has($componentId) ? (float) $items[$componentId]->score : null);
+                $sheet->getStyle($cell)->getProtection()->setLocked(
+                    $locked ? Protection::PROTECTION_PROTECTED : Protection::PROTECTION_UNPROTECTED,
+                );
+                $sheet->getStyle($cell)->getFill()->setFillType($locked ? Fill::FILL_SOLID : Fill::FILL_NONE);
+                if ($locked) {
+                    $sheet->getStyle($cell)->getFill()->getStartColor()->setARGB('FFE7E9E7');
+                }
+                $sheet->getStyle($cell)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_GENERAL);
+                $identityRows[] = [
+                    $sheet->getTitle(),
+                    $context['student']->id,
+                    $subject->id,
+                    $componentId,
+                    $cell,
+                    $entry->component->max_score,
+                    $locked ? 'locked' : '',
+                ];
+            }
+            $row++;
+        }
     }
 
     private function stageAndParse(User $actor, UploadedFile $file, string $mode, int $classId, ?int $subjectId, ?int $armId, array $context): array
@@ -457,12 +588,74 @@ class ResultExcel
         return hash_hmac('sha256', json_encode($canonical, JSON_THROW_ON_ERROR), (string) config('app.key'));
     }
 
-    private function bandFormula(string $percentage, $bands, string $field): string
+    private function schoolHeader(Worksheet $sheet, int $lastColumnNumber, string $title, ?string $context = null, bool $includeLogo = true): int
+    {
+        $lastColumnNumber = max(6, $lastColumnNumber);
+        $lastColumn = Coordinate::stringFromColumnIndex($lastColumnNumber);
+        if (! $this->schoolProfileLoaded) {
+            $this->schoolProfile = app(CurrentSchoolProfile::class)->landingPage() ?? [];
+            $this->schoolProfileLoaded = true;
+        }
+        $profile = $this->schoolProfile;
+        $school = app(SchoolExcel::class);
+        $sheet->mergeCells('B1:'.$lastColumn.'1')->setCellValue('B1', $school->safeText((string) ($profile['name'] ?? config('app.name'))));
+        $sheet->mergeCells('B2:'.$lastColumn.'2')->setCellValue('B2', $school->safeText((string) ($profile['address'] ?? '')));
+        $contact = collect([$profile['contact_email'] ?? null, $profile['contact_phone'] ?? null])->filter()->implode(' · ');
+        $sheet->mergeCells('B3:'.$lastColumn.'3')->setCellValue('B3', $school->safeText($contact));
+        $sheet->mergeCells('A4:'.$lastColumn.'4')->setCellValue('A4', $school->safeText($title));
+        if ($context) {
+            $sheet->mergeCells('A5:'.$lastColumn.'5')->setCellValue('A5', $school->safeText($context));
+        }
+        $sheet->getStyle('A1:'.$lastColumn.'5')->getFont()->setName('Bahnschrift Condensed')->setSize(10);
+        $sheet->getStyle('B1')->getFont()->setBold(true)->setSize(16);
+        $sheet->getStyle('A4:'.$lastColumn.'4')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFA5A5A5');
+        $sheet->getStyle('A4:'.$lastColumn.'5')->getFont()->setBold(true);
+        $sheet->getStyle('A1:'.$lastColumn.'5')->getAlignment()->setHorizontal('center')->setVertical('center')->setWrapText(true);
+        $sheet->getRowDimension(1)->setRowHeight(25);
+        $sheet->getRowDimension(2)->setRowHeight(18);
+        $sheet->getRowDimension(3)->setRowHeight(18);
+        $sheet->getRowDimension(4)->setRowHeight(22);
+        if ($includeLogo) {
+            $this->addLogo($sheet);
+        }
+
+        return 7;
+    }
+
+    private function addLogo(Worksheet $sheet): void
+    {
+        if (! $this->logoPathLoaded) {
+            $this->logoPath = app(CurrentSchoolProfile::class)->logoFilePath();
+            $this->logoPathLoaded = true;
+        }
+        $path = $this->logoPath;
+        if (! $path || ! is_file($path)) {
+            return;
+        }
+        try {
+            $drawing = new Drawing;
+            $drawing->setName('School logo')->setDescription('School logo')->setPath($path)
+                ->setCoordinates('A1')->setHeight(58)->setWorksheet($sheet);
+        } catch (\Throwable) {
+            // A missing or unsupported image must never block the class sheet.
+        }
+    }
+
+    private function termTitle($term): string
+    {
+        return mb_strtoupper(trim(($term?->name ?? 'Term').', '.($term?->session?->name ?? '').' SESSION'), 'UTF-8');
+    }
+
+    private function bandFormula(string $percentage, $bands, string $field, ?string $blankWhen = null): string
     {
         $formula = '""';
         foreach ($bands->sortByDesc('min_score') as $band) {
             $value = str_replace('"', '""', (string) $band->{$field});
             $formula = 'IF('.$percentage.'>='.$band->min_score.',"'.$value.'",'.$formula.')';
+        }
+
+        if ($blankWhen) {
+            $formula = 'IF('.$blankWhen.'="","",'.$formula.')';
         }
 
         return '='.$formula;
@@ -481,12 +674,6 @@ class ResultExcel
         $used[mb_strtolower($label)] = true;
 
         return $label;
-    }
-
-    private function isCbtComponent(int $classId, int $subjectId, int $termId, int $componentId): bool
-    {
-        return Exam::where('class_id', $classId)->where('subject_id', $subjectId)->where('term_id', $termId)
-            ->where('assessment_component_id', $componentId)->whereHas('type', fn ($query) => $query->where('feeds_results', true))->exists();
     }
 
     private function sessionKey(string $token): string

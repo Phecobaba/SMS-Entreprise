@@ -11,7 +11,7 @@ class GradeScale
 {
     public function roundedPercentage(float $percentage): int
     {
-        return (int) round($percentage, 0, PHP_ROUND_HALF_UP);
+        return app(ResultPercentage::class)->roundedForGrade($percentage);
     }
 
     public function bandFor(int $schemeId, float $percentage): ?GradeBand

@@ -204,6 +204,23 @@ class DashboardScopeTest extends TestCase
         $this->actingAs($f['teacher'])->get(route('dashboard'))->assertOk()->assertDontSee('oak-tooltip', false);
     }
 
+    public function test_teacher_dashboard_uses_assigned_pupils_and_switches_to_class_manager_cards(): void
+    {
+        $f = $this->fixture();
+
+        $subjectTeacher = $this->actingAs($f['teacher'])->get(route('dashboard'))->assertOk();
+        $subjectTeacher->assertSee('Pupils I teach')->assertSee('>2</strong>', false)
+            ->assertSee('Subjects to finish')->assertSee('Approved so far')
+            ->assertDontSee('Attendance today')->assertDontSee('Primary Learner');
+
+        app(TenantContext::class)->set($f['school']->id);
+        $f['secondaryArm']->update(['form_teacher_user_id' => $f['teacher']->id]);
+        $this->app->forgetScopedInstances();
+        $manager = $this->actingAs($f['teacher'])->get(route('dashboard'))->assertOk();
+        $manager->assertSee('My class')->assertSee('Attendance today')->assertSee('To finish')
+            ->assertDontSee('Pupils I teach');
+    }
+
     private function fixture(): array
     {
         $school = School::create(['name' => 'Oakfield']);
@@ -274,7 +291,7 @@ class DashboardScopeTest extends TestCase
         Invoice::create(['student_id' => $primaryStudent->id, 'term_id' => $term->id, 'purpose' => 'Tuition', 'amount_kobo' => 100000, 'due_date' => today(), 'status' => 'Unpaid', 'created_by' => $admin->id]);
         Invoice::create(['student_id' => $secondaryStudent->id, 'term_id' => $term->id, 'purpose' => 'Tuition', 'amount_kobo' => 200000, 'due_date' => today(), 'status' => 'Unpaid', 'created_by' => $admin->id]);
 
-        return compact('school', 'admin', 'head', 'unassignedHead', 'primary', 'secondary', 'secondaryResult', 'rejectedResult', 'teacherRole') + [
+        return compact('school', 'admin', 'head', 'unassignedHead', 'primary', 'secondary', 'secondaryResult', 'rejectedResult', 'teacherRole', 'secondaryArm') + [
             'teacher' => $teacherTwo,
             'secondSecondaryStudent' => $secondSecondaryStudent,
         ];

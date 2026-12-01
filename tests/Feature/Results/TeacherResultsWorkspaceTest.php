@@ -335,7 +335,7 @@ class TeacherResultsWorkspaceTest extends TestCase
         $f = $this->fixture();
         $templateRoute = route('results.teacher.excel.template', [$f['classOne'], $f['math']]);
         $download = $this->actingAs($f['teacher'])->get($templateRoute)->assertOk();
-        $this->assertSame('Pupil', $this->workbookValue($download->getContent(), 'Scores', 'A1'));
+        $this->assertSame('Pupil', $this->workbookValue($download->getContent(), 'Scores', 'A7'));
 
         $this->actingAs($f['otherTeacher'])->get($templateRoute)->assertForbidden();
         $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
@@ -484,7 +484,7 @@ class TeacherResultsWorkspaceTest extends TestCase
         app(TenantContext::class)->set($f['school']->id);
         $f['studentA']->user->update(['name' => '=2+2']);
         $download = $this->actingAs($f['teacher'])->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
-        $this->assertSame("'=2+2", $this->workbookValue($download, 'Scores', 'A2'));
+        $this->assertSame("'=2+2", $this->workbookValue($download, 'Scores', 'A8'));
         $workbook = $this->scoreWorkbook($download, [['SEC-0001', 'Ignored', '60'], ['SEC-0002', 'Ignored', '70']]);
         $preview = $this->post(route('results.teacher.excel.preview', [$f['classOne'], $f['math']]), [
             'file' => UploadedFile::fake()->createWithContent('scores.xlsx', $workbook),
@@ -563,8 +563,8 @@ class TeacherResultsWorkspaceTest extends TestCase
         $this->actingAs($f['teacher'])->get(route('results.teacher.pair', [$f['classOne'], $f['math']]))
             ->assertOk()->assertSeeInOrder(['CA', 'Exam'])->assertSeeText('1 of 2 pupils entered');
         $workbook = $this->get(route('results.teacher.excel.template', [$f['classOne'], $f['math']]))->getContent();
-        $this->assertStringStartsWith('CA (20)', (string) $this->workbookValue($workbook, 'Scores', 'B1'));
-        $this->assertStringStartsWith('Exam (100)', (string) $this->workbookValue($workbook, 'Scores', 'C1'));
+        $this->assertStringStartsWith('CA (20)', (string) $this->workbookValue($workbook, 'Scores', 'B7'));
+        $this->assertStringStartsWith('Exam (100)', (string) $this->workbookValue($workbook, 'Scores', 'C7'));
     }
 
     public function test_result_workbook_marks_submitted_cells_locked_and_keeps_draft_cells_editable(): void
@@ -658,7 +658,7 @@ class TeacherResultsWorkspaceTest extends TestCase
         $book = IOFactory::load($path);
         foreach (array_values($rows) as $index => $row) {
             foreach (array_slice($row, 2) as $component => $value) {
-                $book->getSheetByName('Scores')->setCellValue([$component + 2, $index + 2], $value === '' ? null : $value);
+                $book->getSheetByName('Scores')->setCellValue([$component + 2, $index + 8], $value === '' ? null : $value);
             }
         }
         (new Xlsx($book))->save($path);
@@ -724,12 +724,12 @@ class TeacherResultsWorkspaceTest extends TestCase
         $book = IOFactory::load($path);
         $sheet = $book->getSheetByName('Scores');
         $locked
-            ? $this->assertNotSame('unprotected', $sheet->getStyle('B2')->getProtection()->getLocked())
-            : $this->assertSame('unprotected', $sheet->getStyle('B2')->getProtection()->getLocked());
-        $this->assertSame($status, (string) $sheet->getCell('C2')->getValue());
+            ? $this->assertNotSame('unprotected', $sheet->getStyle('B8')->getProtection()->getLocked())
+            : $this->assertSame('unprotected', $sheet->getStyle('B8')->getProtection()->getLocked());
+        $this->assertSame($status, (string) $sheet->getCell('C8')->getValue());
         if ($locked) {
-            $this->assertSame('E7E9E7', $sheet->getStyle('B2')->getFill()->getStartColor()->getRGB());
-            $this->assertTrue($sheet->getStyle('C2')->getFont()->getItalic());
+            $this->assertSame('E7E9E7', $sheet->getStyle('B8')->getFill()->getStartColor()->getRGB());
+            $this->assertTrue($sheet->getStyle('C8')->getFont()->getItalic());
         }
         $book->disconnectWorksheets();
         unlink($path);

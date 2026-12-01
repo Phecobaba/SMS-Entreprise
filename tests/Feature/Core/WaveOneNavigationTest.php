@@ -44,7 +44,7 @@ class WaveOneNavigationTest extends TestCase
         $bursarItems = collect($navigation->items($bursar));
 
         $this->assertSame([
-            'Dashboard', 'Academics', 'Bulk subjects', 'Subject teachers', 'Assign Class manager', 'Promotion',
+            'Dashboard', 'Academics', 'Bulk subjects', 'Assign subject teachers', 'Assign Class manager', 'Promotion',
             'Results', 'Result configuration', 'CBT', 'CBT results', 'Assignments', 'E-Notes',
             'Attendance', 'Alerts', 'Applications', 'Exam sessions', 'Candidates', 'Entrance exams',
             'Admission settings', 'Students', 'Parents', 'Staff HR', 'Create staff account',
@@ -53,7 +53,7 @@ class WaveOneNavigationTest extends TestCase
             'Website settings', 'Sign-in rules', 'Activity log',
         ], $adminItems->pluck('label')->all());
         $this->assertSame([
-            'Dashboard', 'Classes', 'Levels', 'Subjects', 'Bulk subjects', 'Subject teachers',
+            'Dashboard', 'Classes', 'Levels', 'Subjects', 'Bulk subjects', 'Assign subject teachers',
             'Assign Class manager', 'Promotion', 'Results', 'Result configuration', 'CBT', 'CBT results', 'Attendance',
             'Alerts', 'Applications', 'Exam sessions', 'Staff', 'Students', 'Parents',
         ], $headItems->pluck('label')->all());

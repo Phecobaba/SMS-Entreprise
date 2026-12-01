@@ -2,17 +2,21 @@
 
 namespace App\Modules\Core\Services;
 
+use App\Modules\Academics\Models\ClassArm;
 use App\Modules\Academics\Models\Section;
+use App\Modules\Academics\Services\AcademicCalendar;
 use App\Modules\Academics\Services\FormTeacherAssignments;
 use App\Modules\Academics\Services\LearnerTerminology;
 use App\Modules\Academics\Services\ResultTeachingAssignments;
 use App\Modules\Academics\Services\TeacherFacingLabel;
+use App\Modules\Admissions\Models\Student;
 use App\Modules\Admissions\Services\AdmissionPipeline;
 use App\Modules\Admissions\Services\StudentDirectory;
 use App\Modules\Attendance\Services\AttendanceService;
 use App\Modules\Core\Models\User;
 use App\Modules\Payments\Services\PaymentLedger;
 use App\Modules\Portals\Services\PortalOverview;
+use App\Modules\Results\Models\Result;
 use App\Modules\Results\Services\ResultWorkflow;
 
 class DashboardOverview
@@ -114,6 +118,8 @@ class DashboardOverview
         $learnerScope = $arms->map->schoolClass->merge($assignments->pluck('schoolClass'))->filter();
         $session = now('Africa/Lagos')->hour < 12 ? 'Morning' : 'Afternoon';
         $roster = $arm ? app(AttendanceService::class)->dashboardRoster($arm->id, $session) : [];
+        $metrics = $this->teacherMetrics($arms, $assignments);
+        $attendance = $arm ? app(AttendanceService::class)->dashboardToday($arm->id) : null;
 
         return [
             'kind' => 'teacher',
@@ -122,10 +128,79 @@ class DashboardOverview
             'assigned_pairs' => $assignedPairs,
             'learner_term' => app(LearnerTerminology::class)->word($learnerScope),
             'learners_term' => app(LearnerTerminology::class)->word($learnerScope, true),
-            'students' => $arm ? app(StudentDirectory::class)->countForArm($arm->id) : 0,
-            'attendance' => $arm ? app(AttendanceService::class)->dashboardToday($arm->id) : null,
-            'pending' => app(ResultWorkflow::class)->dashboardTeacherPending($actor),
+            'students' => $metrics['students'],
+            'attendance' => $attendance,
+            'attendance_marked' => $attendance !== null && ($attendance[$session] ?? null) !== null,
+            ...$metrics,
             'roster' => $roster,
         ];
+    }
+
+    private function teacherMetrics($arms, $assignments): array
+    {
+        $isManager = $arms->isNotEmpty();
+        $classIds = ($isManager ? $arms->pluck('class_id') : $assignments->pluck('class_id'))->unique()->values();
+        $classArms = ClassArm::whereIn('class_id', $classIds)->get(['id', 'class_id']);
+        $armIds = $classArms->pluck('id');
+        if ($isManager) {
+            $armIds = $arms->pluck('id');
+        }
+        $students = Student::active()->whereIn('class_arm_id', $armIds)->with('classArm:id,class_id')->get(['id', 'class_arm_id']);
+        $term = app(AcademicCalendar::class)->currentTerm();
+        $subjectIds = $isManager
+            ? $arms->flatMap(fn ($managedArm) => $managedArm->schoolClass?->classSubjects?->pluck('subject_id') ?? collect())->unique()
+            : $assignments->pluck('subject_id')->unique();
+        $results = $term
+            ? Result::where('term_id', $term->id)->whereIn('class_arm_id', $armIds)->whereIn('subject_id', $subjectIds)
+                ->select(['id', 'student_id', 'class_arm_id', 'subject_id', 'status'])->withCount('items')->get()
+            : collect();
+
+        if (! $isManager) {
+            $finish = 0;
+            $returned = 0;
+            $approved = 0;
+            foreach ($assignments as $assignment) {
+                $pairStudents = $students->whereIn('class_arm_id', $classArms->where('class_id', $assignment->class_id)->pluck('id'));
+                $pairResults = $results->where('subject_id', $assignment->subject_id)->whereIn('student_id', $pairStudents->pluck('id'))->keyBy('student_id');
+                $needsWork = $pairStudents->isEmpty() || $pairStudents->contains(function ($student) use ($pairResults): bool {
+                    $result = $pairResults->get($student->id);
+
+                    return ! $result || $result->items_count === 0 || in_array($result->status, ['Draft', 'Rejected'], true);
+                });
+                $hasReturned = $pairResults->contains(fn ($result): bool => $result->status === 'Rejected');
+                $isApproved = $pairStudents->isNotEmpty() && $pairStudents->every(function ($student) use ($pairResults): bool {
+                    $result = $pairResults->get($student->id);
+
+                    return $result && $result->items_count > 0 && $result->status === 'Approved';
+                });
+                $finish += $needsWork ? 1 : 0;
+                $returned += $hasReturned ? 1 : 0;
+                $approved += $isApproved ? 1 : 0;
+            }
+
+            return ['is_class_manager' => false, 'students' => $students->count(), 'to_finish' => $finish, 'returned_pairs' => $returned, 'approved_pairs' => $approved, 'total_pairs' => $assignments->count()];
+        }
+
+        $mode = $arms->first()?->schoolClass?->level?->section?->result_entry_mode ?? 'subject_teachers';
+        $unfinishedSubjects = 0;
+        $unfinishedPupils = 0;
+        foreach ($arms as $managedArm) {
+            $armStudents = $students->where('class_arm_id', $managedArm->id);
+            $subjects = $managedArm->schoolClass?->classSubjects?->pluck('subject_id') ?? collect();
+            foreach ($subjects as $subjectId) {
+                $pairResults = $results->where('class_arm_id', $managedArm->id)->where('subject_id', $subjectId)->keyBy('student_id');
+                if ($armStudents->isEmpty() || $armStudents->contains(fn ($student): bool => ! in_array($pairResults->get($student->id)?->status, ['Submitted', 'Approved'], true))) {
+                    $unfinishedSubjects++;
+                }
+            }
+            $unfinishedPupils += $armStudents->filter(function ($student) use ($subjects, $results, $managedArm): bool {
+                return $subjects->contains(fn ($subjectId): bool => ! in_array(
+                    $results->first(fn ($result): bool => $result->class_arm_id === $managedArm->id && $result->subject_id === $subjectId && $result->student_id === $student->id)?->status,
+                    ['Submitted', 'Approved'], true,
+                ));
+            })->count();
+        }
+
+        return ['is_class_manager' => true, 'students' => $students->count(), 'to_finish' => $mode === 'class_managers' ? $unfinishedPupils : $unfinishedSubjects, 'finish_unit' => $mode === 'class_managers' ? 'pupils' : 'subjects', 'returned_pairs' => 0, 'approved_pairs' => 0, 'total_pairs' => $assignments->count()];
     }
 }

@@ -10,6 +10,7 @@ use App\Modules\Academics\Models\Subject;
 use App\Modules\Academics\Models\TeacherSubjectAssignment;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
+use App\Modules\Notifications\Services\InAppNotifications;
 use App\Modules\Results\Models\Result;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -77,7 +78,8 @@ class AcademicAssignmentManager
             'levels' => $levels,
             'classes' => $classes,
             'subjects' => Subject::when($sectionId, fn ($query) => $query->where('section_id', $sectionId))
-                ->orderBy('name')->limit(100)->get(),
+                ->orderByRaw("CASE WHEN group_label IS NULL OR group_label = '' THEN 1 ELSE 0 END")
+                ->orderBy('group_label')->orderBy('display_order')->orderBy('name')->limit(100)->get(),
         ];
     }
 
@@ -94,6 +96,7 @@ class AcademicAssignmentManager
         $catalog['assignments'] = TeacherSubjectAssignment::with(['user', 'schoolClass', 'subject'])->whereIn('class_id', $catalog['classes']->pluck('id'))
             ->get(['id', 'user_id', 'class_id', 'subject_id']);
         $catalog['resultCounts'] = $this->resultCounts($catalog['classes']->pluck('id'));
+        $catalog['activeResultCounts'] = $this->activeResultCounts($catalog['classes']->pluck('id'));
 
         return $catalog;
     }
@@ -124,7 +127,7 @@ class AcademicAssignmentManager
     {
         return DB::transaction(function () use ($actor, $sectionId, $teacherId, $pairKeys): array {
             $plan = $this->teacherPlan($actor, $sectionId, $teacherId, $pairKeys, true);
-            $this->persistTeacherPlan($plan, $actor);
+            $this->persistTeacherPlan($plan, $actor, $teacherId, $sectionId);
 
             return collect($plan)->except(['removeRows', 'addPairs'])->all();
         });
@@ -282,10 +285,15 @@ class AcademicAssignmentManager
 
         $offered = $this->offeredPairs($catalog['classes']);
         $this->assertNoOutsideSubjects($sectionId, $pairKeys);
-        $desired = collect($pairKeys)->map(fn ($key) => $this->parsePair((string) $key))->filter()
-            ->filter(fn (array $pair) => $offered->has($pair['class_id'].':'.$pair['subject_id']))
-            ->keyBy(fn (array $pair) => $pair['class_id'].':'.$pair['subject_id']);
         $this->assertNoOutsideClasses($actor, $sectionId, $pairKeys);
+        $parsed = collect($pairKeys)->map(fn ($key) => $this->parsePair((string) $key));
+        if ($parsed->contains(null)) {
+            throw ValidationException::withMessages(['pairs' => 'One selected class and subject pair is invalid.']);
+        }
+        $desired = $parsed->keyBy(fn (array $pair) => $pair['class_id'].':'.$pair['subject_id']);
+        if ($desired->keys()->contains(fn (string $key): bool => ! $offered->has($key))) {
+            throw ValidationException::withMessages(['pairs' => 'Every selected subject must already be offered by its class.']);
+        }
 
         $existingQuery = TeacherSubjectAssignment::where('user_id', $teacherId)->whereIn('class_id', $catalog['classes']->pluck('id'));
         if ($lock) {
@@ -355,7 +363,7 @@ class AcademicAssignmentManager
         $classes = $catalog['classes']->keyBy('id');
         $subjects = $catalog['subjects']->keyBy('id');
         $teachers = $catalog['teachers']->keyBy('id');
-        $resultCounts = $this->resultCounts($catalog['classes']->pluck('id'));
+        $resultCounts = $catalog['activeResultCounts'] ?? $this->activeResultCounts($catalog['classes']->pluck('id'));
         $changes = $addPairs->map(fn (array $pair) => [
             'type' => 'add',
             'class' => $classes->get($pair['class_id'])?->name,
@@ -382,7 +390,7 @@ class AcademicAssignmentManager
         ];
     }
 
-    private function persistTeacherPlan(array $plan, User $actor): void
+    private function persistTeacherPlan(array $plan, User $actor, ?int $teacherId = null, ?int $sectionId = null): void
     {
         $removeRows = collect($plan['removeRows']);
         $addPairs = collect($plan['addPairs']);
@@ -404,9 +412,47 @@ class AcademicAssignmentManager
         foreach ($addPairs as $pair) {
             TeacherSubjectAssignment::firstOrCreate($pair);
         }
+        if ($changes->isEmpty()) {
+            return;
+        }
+        if ($teacherId !== null) {
+            app(AuditRecorder::class)->record($actor, 'teacher_subject_assignments_changed', null, [
+                'teacher_user_id' => $teacherId,
+                'section_id' => $sectionId,
+                'added' => $changes->whereNotNull('new_user_id')->values()->all(),
+                'removed' => $changes->whereNull('new_user_id')->values()->all(),
+            ], 'Academics', 'Updated a teacher\'s subject and class assignments.');
+            $added = (int) $plan['added'];
+            $removed = (int) $plan['removed'];
+            app(InAppNotifications::class)->send(
+                [$teacherId],
+                'Teaching assignments updated',
+                "Your teaching assignments changed: {$added} added, {$removed} removed.",
+                route('results.index', ['workspace' => 'teaching'], false),
+            );
+
+            return;
+        }
         foreach ($changes as $change) {
             app(AuditRecorder::class)->record($actor, 'teacher_subject_assignment_changed', null, $change);
         }
+    }
+
+    private function activeResultCounts(Collection $classIds): Collection
+    {
+        $term = app(AcademicCalendar::class)->currentTerm();
+        if (! $term || $classIds->isEmpty()) {
+            return collect();
+        }
+
+        return Result::query()->join('class_arms', function ($join): void {
+            $join->on('class_arms.id', '=', 'results.class_arm_id')->on('class_arms.school_id', '=', 'results.school_id');
+        })->where('results.term_id', $term->id)
+            ->whereIn('results.status', ['Draft', 'Submitted', 'Rejected'])
+            ->whereIn('class_arms.class_id', $classIds)
+            ->selectRaw('class_arms.class_id, results.subject_id, count(results.id) as aggregate')
+            ->groupBy('class_arms.class_id', 'results.subject_id')->get()
+            ->mapWithKeys(fn ($row): array => [$row->class_id.':'.$row->subject_id => (int) $row->aggregate]);
     }
 
     private function resultCounts(Collection $classIds): Collection

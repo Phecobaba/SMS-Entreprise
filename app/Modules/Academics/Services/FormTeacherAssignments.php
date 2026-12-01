@@ -14,7 +14,8 @@ class FormTeacherAssignments
 {
     public function dashboardArms(User $actor)
     {
-        return ClassArm::with('schoolClass')->where('form_teacher_user_id', $actor->id)->orderBy('id')->get();
+        return ClassArm::with(['schoolClass.level.section', 'schoolClass.classSubjects'])
+            ->where('form_teacher_user_id', $actor->id)->orderBy('id')->get();
     }
 
     public function assign(int $armId, int $userId, User $actor): ClassArm

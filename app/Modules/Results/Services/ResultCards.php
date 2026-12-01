@@ -131,7 +131,7 @@ class ResultCards
             ->where(function ($query) use ($section): void {
                 $query->where('section_id', $section?->id)->orWhereNull('section_id');
             })->orderByRaw('section_id is null')->get()->unique('comment_type')->pluck('comment_text', 'comment_type');
-        $average = $results->isEmpty() ? null : round((float) $results->avg('percentage'), 2);
+        $average = app(ResultPercentage::class)->average($results->pluck('percentage'));
         $overallTotal = $results->isEmpty() ? null : round((float) $results->sum('total_score'), 2);
         $principalComment = $this->effectiveComment($card->principal_comment, $section, 'Principal', $average, $defaults);
         $proprietorComment = $this->effectiveComment($card->proprietor_comment, $section, 'Proprietor', $average, $defaults);
@@ -240,7 +240,7 @@ class ResultCards
                 'student_id' => $studentId,
                 'name' => $names[$studentId] ?? 'Student #'.$studentId,
                 'subjects' => $items->count(),
-                'average' => round($items->avg('percentage'), 2),
+                'average' => app(ResultPercentage::class)->average($items->pluck('percentage')),
             ];
         })->sortByDesc('average')->values()->all();
         $rank = 0;
@@ -337,7 +337,7 @@ class ResultCards
             if (! $section || $average === null) {
                 return '';
             }
-            $rounded = (int) round($average, 0, PHP_ROUND_HALF_UP);
+            $rounded = app(ResultPercentage::class)->roundedForGrade($average);
             $range = CommentRange::where('section_id', $section->id)->where('comment_type', $type)
                 ->where('min_average', '<=', $rounded)->where('max_average', '>=', $rounded)
                 ->orderBy('min_average')->first();

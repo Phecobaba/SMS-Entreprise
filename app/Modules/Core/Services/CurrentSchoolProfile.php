@@ -15,21 +15,24 @@ class CurrentSchoolProfile
         if (! $profile) {
             return null;
         }
-        $path = SchoolSetting::first()?->logo_path;
-        $profile['logo_data_uri'] = $this->logoDataUri($path);
+        $profile['logo_data_uri'] = $this->logoDataUri();
 
         return $profile;
     }
 
-    private function logoDataUri(?string $path): ?string
+    public function logoFilePath(): ?string
     {
+        $path = SchoolSetting::first()?->logo_path;
         if ($path && Storage::disk('public')->exists($path)) {
-            $mime = Storage::disk('public')->mimeType($path);
-            if (in_array($mime, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true)) {
-                return 'data:'.$mime.';base64,'.base64_encode(Storage::disk('public')->get($path));
-            }
+            return Storage::disk('public')->path($path);
         }
-        $publicPath = $this->publicLogoPath($path);
+
+        return $this->publicLogoPath($path);
+    }
+
+    private function logoDataUri(): ?string
+    {
+        $publicPath = $this->logoFilePath();
         if (! $publicPath) {
             return null;
         }

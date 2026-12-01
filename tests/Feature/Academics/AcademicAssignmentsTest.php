@@ -20,10 +20,12 @@ use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\School;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\TenantContext;
+use App\Modules\Notifications\Models\Notification;
 use App\Modules\Results\Models\GradingScheme;
 use App\Modules\Results\Models\Result;
 use App\Modules\Results\Models\ResultTemplate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class AcademicAssignmentsTest extends TestCase
@@ -98,22 +100,44 @@ class AcademicAssignmentsTest extends TestCase
         $this->assertDatabaseCount('class_subjects', 5);
     }
 
-    public function test_teacher_preview_matches_apply_and_non_class_subject_pairs_are_ignored(): void
+    public function test_teacher_grid_refuses_non_offered_pairs_and_preview_matches_apply(): void
     {
         $f = $this->fixture();
         $service = app(AcademicAssignmentManager::class);
-        $pairs = [
-            $f['primaryClass']->id.':'.$f['math']->id,
-            $f['primaryClass']->id.':'.$f['english']->id,
-        ];
+        $validPair = $f['primaryClass']->id.':'.$f['math']->id;
+        $forgedPair = $f['primaryClass']->id.':'.$f['english']->id;
 
-        $preview = $service->previewTeacher($f['head'], $f['primary']->id, $f['teacher']->id, $pairs);
-        $applied = $service->applyTeacher($f['head'], $f['primary']->id, $f['teacher']->id, $pairs);
+        $this->expectException(ValidationException::class);
+        $service->previewTeacher($f['head'], $f['primary']->id, $f['teacher']->id, [$validPair, $forgedPair]);
+    }
+
+    public function test_teacher_grid_save_is_section_bounded_aggregate_audited_notified_and_idempotent(): void
+    {
+        $f = $this->fixture();
+        ClassSubject::create(['class_id' => $f['primaryTwo']->id, 'subject_id' => $f['english']->id]);
+        $inside = TeacherSubjectAssignment::create(['user_id' => $f['teacher']->id, 'class_id' => $f['primaryClass']->id, 'subject_id' => $f['math']->id]);
+        $outside = TeacherSubjectAssignment::create(['user_id' => $f['teacher']->id, 'class_id' => $f['secondaryClass']->id, 'subject_id' => $f['secondaryMath']->id]);
+        $pair = $f['primaryTwo']->id.':'.$f['english']->id;
+        $service = app(AcademicAssignmentManager::class);
+
+        $preview = $service->previewTeacher($f['head'], $f['primary']->id, $f['teacher']->id, [$pair]);
+        $applied = $service->applyTeacher($f['head'], $f['primary']->id, $f['teacher']->id, [$pair]);
         $this->assertSame($preview['added'], $applied['added']);
         $this->assertSame($preview['removed'], $applied['removed']);
         $this->assertSame(1, $applied['added']);
-        $this->assertDatabaseHas('teacher_subject_assignments', ['class_id' => $f['primaryClass']->id, 'subject_id' => $f['math']->id]);
-        $this->assertDatabaseMissing('teacher_subject_assignments', ['class_id' => $f['primaryClass']->id, 'subject_id' => $f['english']->id]);
+        $this->assertSame(1, $applied['removed']);
+        $this->assertDatabaseMissing('teacher_subject_assignments', ['id' => $inside->id]);
+        $this->assertDatabaseHas('teacher_subject_assignments', ['user_id' => $f['teacher']->id, 'class_id' => $f['primaryTwo']->id, 'subject_id' => $f['english']->id]);
+        $this->assertDatabaseHas('teacher_subject_assignments', ['id' => $outside->id]);
+        $this->assertDatabaseCount('audit_logs', 1);
+        $this->assertDatabaseCount('notifications', 1);
+        $this->assertDatabaseHas('notifications', ['user_id' => $f['teacher']->id, 'title' => 'Teaching assignments updated']);
+
+        $repeat = $service->applyTeacher($f['head'], $f['primary']->id, $f['teacher']->id, [$pair]);
+        $this->assertSame(0, $repeat['added']);
+        $this->assertSame(0, $repeat['removed']);
+        $this->assertSame(1, AuditLog::count());
+        $this->assertSame(1, Notification::count());
     }
 
     public function test_removal_preserves_results(): void
@@ -131,6 +155,10 @@ class AcademicAssignmentsTest extends TestCase
 
         $service = app(AcademicAssignmentManager::class);
         $preview = $service->previewTeacher($f['head'], $f['primary']->id, $f['teacher']->id, []);
+        $service->applyTeacher($f['head'], $f['primary']->id, $f['teacher']->id, []);
+        $this->assertDatabaseMissing('teacher_subject_assignments', ['id' => $assignment->id]);
+        $this->assertDatabaseHas('results', ['id' => $result->id, 'student_id' => $student->id]);
+        $assignment = TeacherSubjectAssignment::create(['user_id' => $f['teacher']->id, 'class_id' => $f['primaryClass']->id, 'subject_id' => $f['math']->id]);
         $this->actingAs($f['head'])->delete(route('academics.teacher-assignments.destroy', $assignment), [
             'section_id' => $f['primary']->id,
         ])->assertSessionHasErrors('confirm_results');

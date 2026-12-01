@@ -22,6 +22,7 @@ use App\Modules\Core\TenantContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 class AttendanceSessionsTest extends TestCase
@@ -84,6 +85,7 @@ class AttendanceSessionsTest extends TestCase
         $this->post(route('attendance.mark', $f['armA']->id), [
             'date' => '2026-10-18', 'session' => 'Morning', 'statuses' => $statuses,
         ])->assertSessionHasErrors(['date' => 'Attendance can only be marked or changed on the same school day.']);
+        $this->assertFalse(Route::has('attendance.unlock'));
     }
 
     public function test_lock_is_per_session(): void

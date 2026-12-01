@@ -258,6 +258,15 @@ class ResultConfigurationLockTest extends TestCase
         $this->assertSame('F', app(GradeScale::class)->bandFor($scheme->id, 49)->grade);
         $this->assertSame('P', app(GradeScale::class)->bandFor($scheme->id, 50)->grade);
         $this->assertSame('A', app(GradeScale::class)->bandFor($scheme->id, 100)->grade);
+        $boundaryScale = $configuration->addScheme($section->id, 'Boundary scale');
+        $configuration->addBand($boundaryScale->id, 0, 40, 'F', 'Below target');
+        $configuration->addBand($boundaryScale->id, 41, 100, 'E', 'Keep working');
+        $this->assertSame(40, $percentage->roundedForGrade(40.4));
+        $this->assertSame(41, $percentage->roundedForGrade(40.5));
+        $this->assertSame('F', app(GradeScale::class)->bandFor($boundaryScale->id, 40.4)->grade);
+        $this->assertSame('E', app(GradeScale::class)->bandFor($boundaryScale->id, 40.5)->grade);
+        $this->assertSame(40.5, $percentage->average([40.4, 40.5]));
+        $this->assertSame('40.5', $percentage->displayAverage(40.5));
     }
 
     public function test_subject_total_backfill_uses_active_template_total_without_changing_existing_results(): void

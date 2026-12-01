@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Subject teachers · Oakfield</title>@vite(['resources/css/app.css', 'resources/js/app.js'])</head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Assign subject teachers · Oakfield</title>@vite(['resources/css/app.css', 'resources/js/app.js'])</head>
 <body>
 @php
-    $pageTitle = 'Subject teachers';
+    $pageTitle = 'Assign subject teachers';
     $selectedTeacher = $teachers->firstWhere('id', $selectedTeacherId);
     $selectedClass = $classes->firstWhere('id', $selectedClassId);
     $assignmentGroups = $assignments->groupBy(fn($row) => $row->class_id.':'.$row->subject_id);
@@ -10,7 +10,7 @@
 @endphp
 @include('core._shell-start')
 <main class="oak-dashboard b2-page" id="top">
-    <div class="oak-dashboard-heading"><div><h1>Subject teachers</h1><p>{{ $canViewAll ? 'Who teaches each subject and class' : (($section?->name ?? 'Your section').' · subject teachers') }}</p></div><span class="oak-role-pill">{{ $canViewAll ? 'Admin' : ($section?->head_title ?: 'Head') }}</span></div>
+    <div class="oak-dashboard-heading"><div><h1>Assign subject teachers</h1><p>{{ $canViewAll ? 'Who teaches each subject and class' : (($section?->name ?? 'Your section').' · subject teachers') }}</p></div><span class="oak-role-pill">{{ $canViewAll ? 'Admin' : ($section?->head_title ?: 'Head') }}</span></div>
     @if($canViewAll)@include('academics._tabs')@endif
     @if(session('status'))<div class="oak-notice oak-notice-success" role="status">{{ session('status') }}</div>@endif
     @if($errors->any())<div class="oak-notice oak-notice-danger" role="alert"><strong>Check the highlighted action.</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
@@ -27,15 +27,25 @@
         @if(isset($preview))
             <section class="ad-card"><h2>Review before saving</h2><p>Nothing has changed yet.</p><div class="ad-summary"><div class="ad-add"><span>Will add</span><strong>{{ $preview['added'] }}</strong></div><div class="ad-fail"><span>Will remove</span><strong>{{ $preview['removed'] }}</strong></div><div class="ad-skip"><span>Unchanged</span><strong>{{ $preview['unchanged'] }}</strong></div></div>@if($preview['affected_results'])<div class="oak-notice oak-notice-warning">{{ $preview['affected_results'] }} linked results stay unchanged.</div>@endif<form method="post" action="{{ route('academics.teacher-assignments.apply') }}">@csrf<input type="hidden" name="section_id" value="{{ $sectionId }}"><input type="hidden" name="mode" value="{{ $mode }}">@if($mode==='teacher')<input type="hidden" name="teacher_id" value="{{ $selectedTeacherId }}">@foreach($postedPairs??[] as $pair)<input type="hidden" name="pairs[]" value="{{ $pair }}">@endforeach @else<input type="hidden" name="class_id" value="{{ $selectedClassId }}">@foreach($postedTeachers??[] as $subjectId=>$teacherId)<input type="hidden" name="teachers[{{ $subjectId }}]" value="{{ $teacherId }}">@endforeach @endif<div class="b2-actions"><button class="oak-btn oak-btn-primary">Save changes</button><a class="oak-btn oak-btn-secondary" href="{{ route('academics.teacher-assignments.index',['section'=>$sectionId,'mode'=>$mode,'teacher_id'=>$selectedTeacherId,'class_id'=>$selectedClassId]) }}">Back to editing</a></div></form></section>
         @elseif($mode === 'teacher' && $selectedTeacher)
-            <section class="ad-card"><div class="ad-card-head"><div><h2>{{ $selectedTeacher->name }}</h2><p>{{ $teacherAssignments->count() }} subject and class {{ Str::plural('pair', $teacherAssignments->count()) }} · {{ $section->name }}</p></div><span class="oak-status-pill oak-status-neutral">{{ $section->name }}</span></div>
-                <ul class="b2-items">@forelse($teacherAssignments as $assignment)@php($count = $resultCounts[$assignment->class_id.':'.$assignment->subject_id] ?? 0)@php($label = ($assignment->subject?->name ?? 'Subject').' · '.($assignment->schoolClass?->name ?? 'Class'))
-                    <li class="b2-item"><div><strong>{{ $label }}</strong></div><span class="oak-status-pill {{ $count ? 'oak-status-warning' : 'oak-status-neutral' }}">{{ $count ? $count.' results entered' : 'No results yet' }}</span><a class="oak-btn oak-btn-danger" href="#remove-assignment-{{ $assignment->id }}">Remove</a>
-                        <div class="b2-panel {{ $count ? 'b2-warning' : '' }}" id="remove-assignment-{{ $assignment->id }}" role="alertdialog" aria-label="Remove {{ $label }}"><form method="post" action="{{ route('academics.teacher-assignments.destroy', $assignment->id) }}">@csrf @method('DELETE')<input type="hidden" name="section_id" value="{{ $sectionId }}"><input type="hidden" name="return_mode" value="teacher"><input type="hidden" name="return_teacher" value="{{ $selectedTeacher->id }}">
-                            @if($count)<p><strong>{{ $count }} results are already entered for {{ $label }}.</strong></p><p>Those results stay unchanged, but {{ $selectedTeacher->name }} will no longer have assignment-based access to them.</p><label class="b2-check"><input type="checkbox" name="confirm_results" value="1" data-confirm-results> I understand that {{ $count }} results are linked to {{ $label }}</label>@else<p><strong>Remove {{ $label }} from {{ $selectedTeacher->name }}?</strong> No results are entered yet. You can add it again later.</p>@endif<button class="oak-btn oak-btn-danger" @if($count) data-confirm-results-button @endif>Remove from this class</button> <a class="oak-btn oak-btn-secondary" href="#top">Keep assignment</a>
-                        </form></div>
-                    </li>@empty<li class="oak-empty"><strong>No subject teachers yet</strong>This teacher has no subject and class pairs in {{ $section->name }}.</li>@endforelse</ul>
-            </section>
-            <section class="ad-card"><h2>Add a subject teacher</h2><p class="ad-meta">Only a subject already added to the chosen class can be assigned.</p><form method="post" action="{{ route('academics.teacher-assignments.store') }}" class="b2-pick">@csrf<input type="hidden" name="section_id" value="{{ $sectionId }}"><input type="hidden" name="teacher_id" value="{{ $selectedTeacher->id }}"><input type="hidden" name="return_mode" value="teacher"><input type="hidden" name="return_teacher" value="{{ $selectedTeacher->id }}"><label class="oak-field"><span>Class</span><select name="class_id" required><option value="">Choose a class</option>@foreach($classes as $class)<option value="{{ $class->id }}">{{ $class->name }}</option>@endforeach</select></label><label class="oak-field"><span>Subject</span><select name="subject_id" required><option value="">Choose a subject</option>@foreach($subjects as $subject)<option value="{{ $subject->id }}">{{ $subject->name }}</option>@endforeach</select><span class="oak-hint">A wrong class and subject pair is refused.</span></label><button class="oak-btn oak-btn-primary">Add a subject teacher</button></form></section>
+            @php
+                $offeredKeys = $classes->flatMap(fn($class) => $class->classSubjects->map(fn($item) => $class->id.':'.$item->subject_id))->flip();
+                $savedKeys = $teacherAssignments->map(fn($row) => $row->class_id.':'.$row->subject_id)->values()->all();
+                $checkedKeys = collect(old('pairs', $savedKeys))->map(fn($key) => (string)$key);
+                $activeRemovalCount = $teacherAssignments->filter(fn($row) => !$checkedKeys->contains($row->class_id.':'.$row->subject_id))->sum(fn($row) => $activeResultCounts[$row->class_id.':'.$row->subject_id] ?? 0);
+            @endphp
+            <form method="post" action="{{ route('academics.teacher-assignments.apply') }}" class="tag-form" data-teacher-assignment-grid data-original-pairs='@json($savedKeys)'>@csrf
+                <input type="hidden" name="section_id" value="{{ $sectionId }}"><input type="hidden" name="mode" value="teacher"><input type="hidden" name="teacher_id" value="{{ $selectedTeacher->id }}">
+                <section class="ad-card"><div class="ad-card-head"><div><h2>{{ $selectedTeacher->name }}</h2><p>Tick every subject and class this teacher handles. One assignment covers every arm of a class.</p></div><button class="oak-btn oak-btn-secondary" type="button" data-grid-clear>Clear teacher</button></div>
+                    <div class="tag-scroll" role="region" tabindex="0" aria-label="Subject and class assignment grid"><table class="tag-table"><thead><tr><th class="tag-subject">Subject</th>@foreach($classes as $class)<th><span>{{ $class->name }}</span><button type="button" class="tag-tick" data-grid-column="{{ $class->id }}">Tick all</button></th>@endforeach</tr></thead><tbody>
+                    @php($lastGroup = null)
+                    @forelse($subjects as $subject)
+                        @if($subject->group_label && $subject->group_label !== $lastGroup)<tr class="tag-group"><th colspan="{{ $classes->count()+1 }}">{{ $subject->group_label }}</th></tr>@php($lastGroup = $subject->group_label)@endif
+                        <tr><th class="tag-subject"><span>{{ $subject->name }}</span><button type="button" class="tag-tick" data-grid-row="{{ $subject->id }}">Tick all</button></th>@foreach($classes as $class)@php($key = $class->id.':'.$subject->id)<td>@if($offeredKeys->has($key))<label class="tag-check"><input type="checkbox" name="pairs[]" value="{{ $key }}" data-grid-pair data-class-id="{{ $class->id }}" data-subject-id="{{ $subject->id }}" data-result-count="{{ $activeResultCounts[$key] ?? 0 }}" @checked($checkedKeys->contains($key))><span class="sr-only">{{ $subject->name }} · {{ $class->name }}</span></label>@else<span aria-label="Not offered">—</span>@endif</td>@endforeach</tr>
+                    @empty<tr><td colspan="{{ $classes->count()+1 }}"><div class="oak-empty">No subjects have been created in this Section.</div></td></tr>@endforelse
+                    </tbody></table></div>
+                </section>
+                <div class="tag-save"><div><strong data-grid-summary>Adding 0, removing 0</strong><p data-grid-warning @if(!$activeRemovalCount) hidden @endif>{{ $activeRemovalCount }} current-term Draft, Submitted or Returned {{ Str::plural('result', $activeRemovalCount) }} stay on record after removal.</p></div><button class="oak-btn oak-btn-primary">Save assignments</button></div>
+            </form>
         @elseif($mode === 'class' && $selectedClass)
             @php($offered = $selectedClass->classSubjects->sortBy(fn($item) => $item->subject?->name))
             @php($without = $offered->filter(fn($item) => $assignmentGroups->get($selectedClass->id.':'.$item->subject_id, collect())->isEmpty())->count())

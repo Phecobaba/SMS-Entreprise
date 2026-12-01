@@ -6,6 +6,7 @@ use App\Modules\Academics\Models\Section;
 use App\Modules\Results\Models\AssessmentComponent;
 use App\Modules\Results\Models\ResultTemplate;
 use Illuminate\Validation\ValidationException;
+use Traversable;
 
 class ResultPercentage
 {
@@ -24,6 +25,25 @@ class ResultPercentage
         }
 
         return round($score / $subjectTotal * 100, 2);
+    }
+
+    public function roundedForGrade(float $percentage): int
+    {
+        return (int) round($percentage, 0, PHP_ROUND_HALF_UP);
+    }
+
+    public function average(iterable $percentages): ?float
+    {
+        $values = collect($percentages instanceof Traversable ? iterator_to_array($percentages) : $percentages)
+            ->filter(fn ($value): bool => $value !== null && $value !== '')
+            ->map(fn ($value): float => (float) $value);
+
+        return $values->isEmpty() ? null : round((float) $values->avg(), 1, PHP_ROUND_HALF_UP);
+    }
+
+    public function displayAverage(?float $average): string
+    {
+        return $average === null ? '' : number_format($average, 1, '.', '');
     }
 
     public function subjectTotal(ResultTemplate $template): float

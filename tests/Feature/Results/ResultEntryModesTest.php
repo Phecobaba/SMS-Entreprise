@@ -17,6 +17,7 @@ use App\Modules\Admissions\Models\Student;
 use App\Modules\Core\Models\Permission;
 use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\School;
+use App\Modules\Core\Models\SchoolSetting;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\TenantContext;
 use App\Modules\Results\Models\Result;
@@ -25,6 +26,7 @@ use App\Modules\Results\Services\ResultConfiguration;
 use App\Modules\Results\Services\ResultEntryMode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -130,6 +132,13 @@ class ResultEntryModesTest extends TestCase
         $this->actingAs($f['manager'])->get(route('results.class-manager.grid', [$group, $f['subject']]))
             ->assertOk()->assertSee($studentName)->assertSee('Primary 3')->assertDontSee(ClassPlacement::WHOLE_CLASS_NAME);
         $this->get(route('results.teacher.class', $group))->assertOk()->assertSee($studentName);
+        $download = $this->get(route('results.class-manager.excel.template', $group))->assertOk()->getContent();
+        $path = tempnam(sys_get_temp_dir(), 'armless-result-xlsx-');
+        file_put_contents($path, $download);
+        $book = IOFactory::load($path);
+        $this->assertSame('Primary 3', $book->getSheet(0)->getCell('E7')->getValue());
+        $book->disconnectWorksheets();
+        unlink($path);
         $this->actingAs($f['other'])->get(route('results.class-manager.grid', [$group, $f['subject']]))->assertForbidden();
         app(TenantContext::class)->set($f['school']->id);
     }
@@ -138,6 +147,12 @@ class ResultEntryModesTest extends TestCase
     {
         $f = $this->fixture();
         $f['section']->update(['result_entry_mode' => ResultEntryMode::CLASS_MANAGERS]);
+        Storage::fake('public');
+        Storage::disk('public')->put('school-logos/test.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='));
+        SchoolSetting::create([
+            'logo_path' => 'school-logos/test.png', 'address' => '1 Oakfield Road',
+            'contact_email' => 'office@example.test', 'contact_phone' => '0800 000 0000',
+        ]);
 
         $download = $this->actingAs($f['manager'])
             ->get(route('results.class-manager.excel.template', $f['arm']))
@@ -149,16 +164,22 @@ class ResultEntryModesTest extends TestCase
         file_put_contents($path, $download);
         $book = IOFactory::load($path);
         $sheet = $book->getSheet(0);
-        $this->assertSame('=SUM(B7:C7)', $sheet->getCell('D7')->getValue());
-        $this->assertSame('A7', $sheet->getFreezePane());
-        $this->assertSame('FFA5A5A5', $sheet->getStyle('A6')->getFill()->getStartColor()->getARGB());
-        $this->assertSame('FF92D050', $sheet->getStyle('A10')->getFill()->getStartColor()->getARGB());
+        $this->assertCount(1, $sheet->getDrawingCollection());
+        $this->assertSame('Oakfield', $sheet->getCell('B1')->getValue());
+        $this->assertSame('1 Oakfield Road', $sheet->getCell('B2')->getValue());
+        $this->assertSame('office@example.test · 0800 000 0000', $sheet->getCell('B3')->getValue());
+        $this->assertSame('=IF(COUNT(B11:C11)=0,"",SUM(B11:C11))', $sheet->getCell('D11')->getValue());
+        $this->assertSame('=IF(COUNT(E11,E12)=0,"",ROUND(AVERAGE(E11,E12),1))', $sheet->getCell('E14')->getValue());
+        $this->assertStringContainsString('ROUND(E14,0)', $sheet->getCell('F15')->getValue());
+        $this->assertSame('A11', $sheet->getFreezePane());
+        $this->assertSame('FFA5A5A5', $sheet->getStyle('A10')->getFill()->getStartColor()->getARGB());
+        $this->assertSame('FF92D050', $sheet->getStyle('A15')->getFill()->getStartColor()->getARGB());
         $this->assertSame(
             Worksheet::SHEETSTATE_VERYHIDDEN,
             $book->getSheetByName('_oakfield_identity')->getSheetState(),
         );
-        $sheet->setCellValue('B7', 0);
-        $sheet->setCellValue('C7', 40);
+        $sheet->setCellValue('B11', 0);
+        $sheet->setCellValue('C11', 40);
         (new Xlsx($book))->save($path);
         $book->disconnectWorksheets();
         $contents = file_get_contents($path);

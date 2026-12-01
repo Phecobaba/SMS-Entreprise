@@ -113,11 +113,11 @@ class AuthenticationAndPermissionTest extends TestCase
         $this->assertFalse($adminItems->pluck('label')->contains('Payment gateway'));
         $this->assertFalse($adminItems->pluck('label')->contains('Notifications'));
         $this->assertFalse($teacherItems->pluck('label')->contains('Notifications'));
-        foreach (['Academics', 'Bulk subjects', 'Subject teachers', 'Promotion'] as $label) {
+        foreach (['Academics', 'Bulk subjects', 'Assign subject teachers', 'Promotion'] as $label) {
             $this->assertSame('Academics', $adminItems->firstWhere('label', $label)['group']);
         }
         $this->assertSame(
-            ['Classes', 'Levels', 'Subjects', 'Bulk subjects', 'Subject teachers', 'Promotion'],
+            ['Classes', 'Levels', 'Subjects', 'Bulk subjects', 'Assign subject teachers', 'Promotion'],
             $headItems->where('group', 'Academics')->pluck('label')->values()->all(),
         );
     }

@@ -100,7 +100,9 @@ class SchoolExcel
     public function download(Spreadsheet $book, string $filename): array
     {
         $path = tempnam(sys_get_temp_dir(), 'oak-xlsx-');
-        (new Xlsx($book))->save($path);
+        $writer = new Xlsx($book);
+        $writer->setPreCalculateFormulas(false);
+        $writer->save($path);
         $contents = file_get_contents($path);
         @unlink($path);
         $book->disconnectWorksheets();

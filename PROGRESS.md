@@ -66,7 +66,45 @@ number. Passwords are never stored in this repository.
 
 ## In Progress
 
+No task is currently in progress.
+
 ## Completed
+
+- **R2.4 — teacher-first assignment grid, score-grid grade display, teacher
+  dashboard cards and Class-manager panel behaviour (completed 2026-12-01).**
+  The teacher-first workflow is now one Section-scoped Subject-by-Class grid
+  containing offered pairs only, with group rows, row/column conveniences, a
+  live change summary, current-Term result warnings and one transactional save
+  that emits one aggregate audit entry and notification. The subject-first
+  workflow remains unchanged. Score grids retain desktop Total/Grade columns
+  and use the compact mobile `Total 60 · B` summary with blank rows ungraded.
+  Subject teachers and Class managers now receive distinct responsibility
+  cards built with grouped queries, while all of a teacher's managed arms and
+  assigned pairs are listed. Class-manager edit panels are mutually exclusive,
+  closable by X, Cancel or Escape, preserve no-JavaScript operation and remain
+  open after validation errors. The PHP 8.2 suite passed **359 tests / 4,323
+  assertions** in 15:20.056; Pint, `git diff --check` and the production Vite
+  build passed. The guarded QA server passed its live database proof and checks
+  at 1280, 768 and 390 pixels with no page-wide overflow; score entry updated
+  live to `Total 60 · B`, and mobile hid the duplicate Total/Grade columns.
+  QA data and browser artifacts were removed. No migration was required.
+  Definition of Done met.
+
+- **R2.3 — class sheet fidelity, result-entry overlap and small naming fixes
+  (completed 2026-12-01).** The class-manager workbook now carries the School
+  Profile logo/contact header, real Term/Session and pupil/Class facts,
+  component maxima, grouped Subjects, blank-safe total/average/grade formulas,
+  grading key, comments and signatures; the simple Subject workbook has the
+  same header. Result-entry lists/grids use a bounded internal scroller above a
+  non-overlapping save bar, grade lookup shares half-up whole-number rounding,
+  averages render to one decimal, and the Academics label/title is **Assign
+  subject teachers**. A 42-pupil QA workbook returned HTTP 200 in **21.664
+  seconds**, with 44 sheets, one profile logo per pupil sheet and one-page-wide
+  and one-page-tall print setup. The guarded QA browser check passed at 1280,
+  768 and 390 pixels with no horizontal overflow or sub-44px controls. The PHP
+  8.2 suite passed **357 tests / 4,299 assertions** in 15:32.586; Pint,
+  `git diff --check` and the production Vite build passed. QA data and browser
+  artifacts were removed. No migration was required. Definition of Done met.
 
 - **R2.2 — Assign Class manager page and menu-hover readability (completed
   2026-11-30).** Academics now has the single Admin/scoped-Head assignment,
@@ -2128,6 +2166,12 @@ Phase 4 exit criteria are verified below for historical handoff context.
 
 ## Decisions Log
 
+| 2026-12-01 | The teacher-first **Assign subject teachers** view is one Section-scoped Subject-by-Class grid with offered pairs only, row/column conveniences and one transactional save; unticked pairs are removed only inside that Section, while the subject-first view stays unchanged. | Makes many assignments manageable without weakening existing eligibility, Section and offered-pair enforcement. | Owner decisions: R2.4 |
+| 2026-12-01 | Subject teachers receive **Pupils I teach**, **Subjects to finish** and **Approved so far** dashboard cards; any Class manager receives **My class**, **Attendance today** and **To finish** instead. Attendance never appears for a teacher without a managed Class. | Counts and links now reflect the teacher's actual responsibility instead of the first assignment or first managed arm. | Owner decisions: R2.4 |
+| 2026-11-30 | Class-manager Excel workbooks follow the school's Year 6 sheet: School Profile logo/contact header, real Term/Session title, pupil/Class/population summary, component maxima, grouped Subjects, subject percentage and grade, overall average/grade, grading key, signature lines and comment areas. Subject-teacher workbooks keep their simple grid with the same school header. | Keeps offline Result entry familiar while preserving the R2 hidden identities, protection and preview/apply workflow. | Owner decisions: R2.3 |
+| 2026-11-30 | Result percentages are rounded to the nearest whole number with halves rounded up before grade lookup; displayed averages use one decimal. The shared Result percentage/grade calculation is used by screens and workbooks. | Prevents boundary scores such as 40.5 from receiving inconsistent grades. | Owner decisions: R2.3 |
+| 2026-11-30 | Attendance remains same-school-day entry only and becomes uneditable after that day; there is no unlock action. | Confirms the existing trust rule without adding a recovery path. | Owner decisions: R2.3 |
+| 2026-11-30 | The academics menu and page title use **Assign subject teachers**; the Result-entry mode choices remain **Class managers** and **Subject teachers**. | Makes the assignment action explicit without changing routes, permissions or the configured mode names. | Owner decisions: R2.3 |
 | 2026-11-30 | **Assign Class manager** is the one assignment/change/unassignment page, under Academics for Admin and scoped Heads. Attendance shows the manager read-only and links to this page; Teachers and Bursars are refused. Visible Arms remain separate rows, while an armless Class uses its existing hidden whole-class group without exposing the internal name. | Makes a daily academic responsibility discoverable without duplicating the existing `FormTeacherAssignments` rules or storage. | Owner decisions: R2.2 |
 | 2026-11-30 | Changing or unassigning a Class manager never changes Result rows. The page previews current-Term Draft, Submitted and Returned counts and explains who retains access; assignment changes are audited and notify both the incoming and outgoing manager in app. | Preserves Result history while making the immediate access and notification consequence clear before confirmation. | Owner decisions: R2.2 |
 | 2026-11-30 | Shared navigation hover and keyboard-focus states keep light text on a lighter slate overlay, inherit icon colour, retain the yellow active state with dark text, and apply consistently to sidebar/drawer, account/sign-out and phone tabs. | Fixes unreadable hover text through shared shell tokens rather than page-specific colours. | Owner decisions: R2.2 |
