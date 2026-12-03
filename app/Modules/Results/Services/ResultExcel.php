@@ -19,6 +19,8 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Style\Protection;
@@ -79,20 +81,23 @@ class ResultExcel
             'results' => collect(),
         ]);
         $discardedIdentity = [];
-        $this->buildPupilSheet($prototype, $prototypeContext, $discardedIdentity, false);
+        $layout = $this->buildPupilSheet($prototype, $prototypeContext, $discardedIdentity, false);
+        $pupilSheets = [];
         foreach ($context['students'] as $index => $student) {
             $name = $this->tabName($student->user?->name ?? 'Pupil '.$student->id, $index + 1, $usedNames);
             $sheet = clone $prototype;
             $sheet->setTitle($name);
             $book->addSheet($sheet);
+            $pupilSheets[] = $sheet;
             $this->addLogo($sheet);
             $pupilContext = array_merge($context, [
                 'student' => $student,
                 'results' => $context['results']->get($student->id, collect())->keyBy('subject_id'),
             ]);
-            $this->populatePupilScores($sheet, $pupilContext, $identityRows);
+            $this->populatePupilScores($sheet, $pupilContext, $identityRows, $layout);
         }
         $book->removeSheetByIndex(0);
+        $this->setClassAverageFormulas($pupilSheets, $layout['student_average_cell'], $layout['class_average_cell']);
         $sectionName = $context['arm']->schoolClass?->level?->section?->name ?? '';
         $book->getProperties()->setTitle($context['armLabel'].' class results · '.$context['term']->name);
         app(SchoolExcel::class)->addInstructions($book, [
@@ -258,32 +263,47 @@ class ResultExcel
         return app(SchoolExcel::class)->download($book, Str::slug($context['pairLabel'].' '.$context['term']->name).'-scores.xlsx');
     }
 
-    private function buildPupilSheet(Worksheet $sheet, array $context, array &$identityRows, bool $includeLogo = true): void
+    private function buildPupilSheet(Worksheet $sheet, array $context, array &$identityRows, bool $includeLogo = true): array
     {
         $components = $context['subjects']->isNotEmpty() ? $context['template']->components : collect();
         $subjectTotal = max(1, (float) $context['arm']->schoolClass?->level?->section?->result_subject_total);
         $headers = ['Subject'];
         foreach ($components as $entry) {
-            $headers[] = $entry->component->name.' ('.app(SchoolExcel::class)->number($entry->component->max_score).')';
+            $headers[] = $entry->component->name."\n(".app(SchoolExcel::class)->number($entry->component->max_score).')';
         }
-        $headers[] = 'Total Score ('.app(SchoolExcel::class)->number($subjectTotal).')';
-        $headers[] = 'Subject Average (%)';
+        $headers[] = "Total\nScore\n(".app(SchoolExcel::class)->number($subjectTotal).')';
+        $headers[] = "Subject\nAverage\n(%)";
         $headers[] = 'Grade';
-        $headers[] = "Teacher's comment";
+        $headers[] = "Teacher's\ncomment";
         $lastColumnNumber = count($headers);
         $lastColumn = Coordinate::stringFromColumnIndex($lastColumnNumber);
-        $headerRow = $this->schoolHeader($sheet, $lastColumnNumber, $this->termTitle($context['term']), null, $includeLogo) + 3;
-        $sheet->setCellValue('A7', 'Student Name')->mergeCells('B7:C7')
-            ->setCellValue('B7', app(SchoolExcel::class)->safeText($context['student']?->user?->name ?? 'Pupil'));
-        $sheet->setCellValue('D7', 'Class')->mergeCells('E7:'.$lastColumn.'7')
-            ->setCellValue('E7', app(SchoolExcel::class)->safeText($context['armLabel']));
-        $sheet->setCellValue('A8', 'Class Population')->setCellValue('B8', $context['students']->count());
-        $sheet->setCellValue('C8', 'Student Average')->setCellValue('D8', '');
-        $sheet->setCellValue('E8', 'Overall Student Grade')->mergeCells('F8:'.$lastColumn.'8')->setCellValue('F8', '');
-        $sheet->getStyle('A7:'.$lastColumn.'8')->getFont()->setName('Bahnschrift Condensed')->setSize(9);
-        foreach (['A7', 'D7', 'A8', 'C8', 'E8'] as $cell) {
-            $sheet->getStyle($cell)->getFont()->setBold(true);
+        $infoRow = $this->classSchoolHeader($sheet, $lastColumnNumber, $this->classTermTitle($context['term']), $includeLogo);
+        $summaryRow = $infoRow + 1;
+        $headerRow = $infoRow + 2;
+        [$firstWide, $secondWide, $thirdWide] = $this->summaryRanges($lastColumnNumber, $infoRow);
+        [$firstSummary, $secondSummary, $thirdSummary] = $this->summaryRanges($lastColumnNumber, $summaryRow);
+        $studentNameCell = Coordinate::coordinateFromString(explode(':', $firstWide)[0])[0].$infoRow;
+        $classCell = Coordinate::coordinateFromString(explode(':', $secondWide)[0])[0].$infoRow;
+        $populationCell = Coordinate::coordinateFromString(explode(':', $thirdWide)[0])[0].$infoRow;
+        $classAverageCell = Coordinate::coordinateFromString(explode(':', $firstSummary)[0])[0].$summaryRow;
+        $studentAverageDisplayCell = Coordinate::coordinateFromString(explode(':', $secondSummary)[0])[0].$summaryRow;
+        $gradeDisplayCell = Coordinate::coordinateFromString(explode(':', $thirdSummary)[0])[0].$summaryRow;
+        foreach ([$firstWide, $secondWide, $thirdWide, $firstSummary, $secondSummary, $thirdSummary] as $range) {
+            $sheet->mergeCells($range);
         }
+        $sheet->setCellValue($studentNameCell, 'Student Name: '.app(SchoolExcel::class)->safeText($context['student']?->user?->name ?? 'Pupil'));
+        $sheet->setCellValue($classCell, 'Class: '.app(SchoolExcel::class)->safeText($context['armLabel']));
+        $sheet->setCellValue($populationCell, 'Class Population: '.$context['students']->count());
+        $sheet->setCellValue($classAverageCell, 'Overall Class Average:');
+        $sheet->setCellValue($studentAverageDisplayCell, 'Student Average:');
+        $sheet->setCellValue($gradeDisplayCell, 'Overall Student Grade:');
+        $summaryRange = 'A'.$infoRow.':'.$lastColumn.$summaryRow;
+        $sheet->getStyle($summaryRange)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFA6A6A6');
+        $sheet->getStyle($summaryRange)->getFont()->setName('Bahnschrift Condensed')->setSize(9)->setBold(true);
+        $sheet->getStyle($summaryRange)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+        $sheet->getStyle($summaryRange)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFD9D9D9');
+        $sheet->getRowDimension($infoRow)->setRowHeight(18);
+        $sheet->getRowDimension($summaryRow)->setRowHeight(18);
         $sheet->fromArray($headers, null, 'A'.$headerRow);
         $row = $headerRow + 1;
         $lastGroup = null;
@@ -353,51 +373,152 @@ class ResultExcel
         $sheet->setCellValue('A'.$row, 'Overall student grade')
             ->setCellValue($gradeCell, $this->bandFormula('ROUND('.$averageCell.',0)', $bands, 'grade', $averageCell));
         app(SchoolExcel::class)->styleGroupRow($sheet, $row, count($headers));
-        $sheet->setCellValue('D8', '='.$averageCell)->setCellValue('F8', '='.$gradeCell);
-        $sheet->getStyle('D8')->getNumberFormat()->setFormatCode('0.0');
         app(SchoolExcel::class)->styleTable($sheet, 'A'.$headerRow.':'.$lastColumn.$row, $headerRow);
-
-        $row += 2;
-        $sheet->setCellValue('A'.$row, 'Grading key')->setCellValue('B'.$row, 'Grade')->setCellValue('C'.$row, "Teacher's comment");
-        $sheet->getStyle('A'.$row.':C'.$row)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFA5A5A5');
-        $sheet->getStyle('A'.$row.':C'.$row)->getFont()->setBold(true)->setName('Bahnschrift Condensed');
-        foreach ($bands as $band) {
-            $row++;
-            $sheet->fromArray([
-                app(SchoolExcel::class)->number($band->min_score).'–'.app(SchoolExcel::class)->number($band->max_score),
-                $band->grade,
-                $band->remark,
-            ], null, 'A'.$row);
+        $sheet->getStyle('A'.$headerRow.':'.$lastColumn.$headerRow)->getFont()->getColor()->setARGB('FFFFFFFF');
+        $sheet->getRowDimension($headerRow)->setRowHeight(36);
+        foreach ($scoreRows as $scoreRow) {
+            $scoreRange = 'A'.$scoreRow.':'.$lastColumn.$scoreRow;
+            $sheet->getStyle($scoreRange)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFF2F2F2');
+            $sheet->getStyle($scoreRange)->getFont()->setBold(true);
+            $sheet->getStyle('B'.$scoreRow.':'.$lastColumn.$scoreRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getRowDimension($scoreRow)->setRowHeight(12.75);
         }
-        $row += 2;
-        $sheet->setCellValue('A'.$row, "Class manager's comment:")->mergeCells('B'.$row.':'.$lastColumn.$row);
-        $sheet->getRowDimension($row)->setRowHeight(28);
-        $row += 2;
-        $sheet->setCellValue('A'.$row, "Head's comment:")->mergeCells('B'.$row.':'.$lastColumn.$row);
-        $sheet->getRowDimension($row)->setRowHeight(28);
-        $row += 2;
-        $sheet->setCellValue('A'.$row, 'Class manager signature/date: ____________________')
-            ->mergeCells('A'.$row.':'.Coordinate::stringFromColumnIndex(max(3, (int) floor($lastColumnNumber / 2))).$row);
-        $sheet->setCellValue(Coordinate::stringFromColumnIndex(max(4, (int) floor($lastColumnNumber / 2) + 1)).$row, 'Head signature/date: ____________________')
-            ->mergeCells(Coordinate::stringFromColumnIndex(max(4, (int) floor($lastColumnNumber / 2) + 1)).$row.':'.$lastColumn.$row);
+        foreach (array_diff(range($headerRow + 1, $row), $scoreRows) as $compactRow) {
+            $sheet->getRowDimension($compactRow)->setRowHeight(11.25);
+        }
+
+        $row++;
+        $sheet->setCellValue('A'.$row, "Class Manager's Comment:")->mergeCells('B'.$row.':'.$lastColumn.$row);
+        $sheet->getStyle('B'.$row)->getProtection()->setLocked(Protection::PROTECTION_UNPROTECTED);
+        $this->styleFooterBox($sheet, $row, $lastColumn);
+        $row++;
+        $headTitle = trim((string) ($context['arm']->schoolClass?->level?->section?->head_title ?: 'Head'));
+        $sheet->setCellValue('A'.$row, $headTitle."'s Comment:")->mergeCells('B'.$row.':'.$lastColumn.$row);
+        $sheet->getStyle('B'.$row)->getProtection()->setLocked(Protection::PROTECTION_UNPROTECTED);
+        $this->styleFooterBox($sheet, $row, $lastColumn);
+        $row++;
+        $sheet->setCellValue('A'.$row, 'Next Term Begins:')->mergeCells('B'.$row.':'.$lastColumn.$row);
+        $sheet->getStyle('B'.$row)->getProtection()->setLocked(Protection::PROTECTION_UNPROTECTED);
+        $this->styleFooterBox($sheet, $row, $lastColumn);
+        $row++;
+        $row = $this->buildSignatureAndGradingBand($sheet, $row, $lastColumnNumber, $bands, $headTitle);
+        $sheet->setCellValue($studentAverageDisplayCell, '=IF('.$averageCell.'="","Student Average:","Student Average: "&TEXT('.$averageCell.',"0.0"))');
+        $sheet->setCellValue($gradeDisplayCell, '=IF('.$gradeCell.'="","Overall Student Grade:","Overall Student Grade: "&'.$gradeCell.')');
         $sheet->getStyle('A'.$headerRow.':'.$lastColumn.$row)->getFont()->setName('Bahnschrift Condensed')->setSize(9);
         $sheet->getColumnDimension('A')->setWidth(31);
+        $componentWidths = $components->values()->map(
+            fn ($entry): float => $this->componentColumnWidth((string) $entry->component->name),
+        )->all();
         for ($column = 2; $column <= count($headers); $column++) {
-            $width = $column === count($headers) ? 23 : ($column >= count($components) + 2 ? 12 : 9);
+            $width = match (true) {
+                $column === count($headers) => 23,
+                $column === count($components) + 4 => 6,
+                $column === count($components) + 3 => 9,
+                $column <= count($components) + 1 => $componentWidths[$column - 2],
+                default => 5.5,
+            };
             $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($column))->setWidth($width);
         }
         $sheet->freezePane('A'.($headerRow + 1));
+        $sheet->getPageSetup()->setOrientation('portrait')->setFitToWidth(1);
         $sheet->getPageSetup()->setFitToHeight(1);
         $sheet->getPageSetup()->setPrintArea('A1:'.$lastColumn.$row);
         $sheet->getProtection()->setSheet(true);
+
+        return [
+            'student_name_cell' => $studentNameCell,
+            'student_average_cell' => $averageCell,
+            'class_average_cell' => $classAverageCell,
+            'first_score_row' => $headerRow + 1,
+        ];
     }
 
-    private function populatePupilScores(Worksheet $sheet, array $context, array &$identityRows): void
+    /** @return array{string, string, string} */
+    private function summaryRanges(int $lastColumnNumber, int $row): array
     {
-        $sheet->setCellValue('B7', app(SchoolExcel::class)->safeText($context['student']?->user?->name ?? 'Pupil'));
+        $firstEnd = max(2, (int) ceil($lastColumnNumber * 0.4));
+        $secondEnd = max($firstEnd + 1, (int) ceil($lastColumnNumber * 0.7));
+
+        return [
+            'A'.$row.':'.Coordinate::stringFromColumnIndex($firstEnd).$row,
+            Coordinate::stringFromColumnIndex($firstEnd + 1).$row.':'.Coordinate::stringFromColumnIndex($secondEnd).$row,
+            Coordinate::stringFromColumnIndex($secondEnd + 1).$row.':'.Coordinate::stringFromColumnIndex($lastColumnNumber).$row,
+        ];
+    }
+
+    private function styleFooterBox(Worksheet $sheet, int $row, string $lastColumn): void
+    {
+        $range = 'A'.$row.':'.$lastColumn.$row;
+        $sheet->getStyle($range)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFD9D9D9');
+        $sheet->getStyle($range)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+        $sheet->getStyle('A'.$row)->getFont()->setBold(true);
+        $sheet->getRowDimension($row)->setRowHeight(24);
+    }
+
+    private function buildSignatureAndGradingBand(Worksheet $sheet, int $row, int $lastColumnNumber, $bands, string $headTitle): int
+    {
+        $lastColumn = Coordinate::stringFromColumnIndex($lastColumnNumber);
+        $leftEnd = max(2, (int) floor($lastColumnNumber * 0.3));
+        $middleEnd = min($lastColumnNumber - 2, max($leftEnd + 2, (int) ceil($lastColumnNumber * 0.7)));
+        $middleStart = $leftEnd + 1;
+        $rightStart = $middleEnd + 1;
+        $gradingRows = max(1, (int) ceil($bands->count() / 2));
+        $lastRow = $row + $gradingRows;
+
+        $leftRange = 'A'.$row.':'.Coordinate::stringFromColumnIndex($leftEnd).$lastRow;
+        $middleRange = Coordinate::stringFromColumnIndex($middleStart).$row.':'.Coordinate::stringFromColumnIndex($middleEnd).$lastRow;
+        $rightRange = Coordinate::stringFromColumnIndex($rightStart).$row.':'.$lastColumn.$lastRow;
+        $sheet->mergeCells($leftRange)->setCellValue('A'.$row, "____________________\nClass manager's Signature");
+        $rightCell = Coordinate::stringFromColumnIndex($rightStart).$row;
+        $sheet->mergeCells($rightRange)->setCellValue($rightCell, '____________________'."\n".$headTitle."'s Signature");
+
+        $middleStartColumn = Coordinate::stringFromColumnIndex($middleStart);
+        $middleEndColumn = Coordinate::stringFromColumnIndex($middleEnd);
+        $sheet->mergeCells($middleStartColumn.$row.':'.$middleEndColumn.$row)->setCellValue($middleStartColumn.$row, 'GRADING SYSTEM');
+        $middleWidth = $middleEnd - $middleStart + 1;
+        $leftBandEnd = $middleStart + max(0, (int) floor($middleWidth / 2) - 1);
+        $rightBandStart = $leftBandEnd + 1;
+        foreach ($bands->values() as $index => $band) {
+            $columnStart = $index < $gradingRows ? $middleStart : $rightBandStart;
+            $columnEnd = $index < $gradingRows ? $leftBandEnd : $middleEnd;
+            $bandRow = $row + 1 + ($index % $gradingRows);
+            $start = Coordinate::stringFromColumnIndex($columnStart).$bandRow;
+            $end = Coordinate::stringFromColumnIndex($columnEnd).$bandRow;
+            if ($start !== $end) {
+                $sheet->mergeCells($start.':'.$end);
+            }
+            $sheet->setCellValue($start, app(SchoolExcel::class)->number($band->min_score).' - '.app(SchoolExcel::class)->number($band->max_score).' = '.$band->grade);
+        }
+
+        foreach ([$leftRange, $middleRange, $rightRange] as $range) {
+            $sheet->getStyle($range)->getBorders()->getOutline()->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFD9D9D9');
+            $sheet->getStyle($range)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+        }
+        $sheet->getStyle($leftRange)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle($rightRange)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle($middleStartColumn.$row.':'.$middleEndColumn.$row)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle($middleStartColumn.$row.':'.$middleEndColumn.$row)->getFont()->setBold(true);
+        for ($bandRow = $row; $bandRow <= $lastRow; $bandRow++) {
+            $sheet->getRowDimension($bandRow)->setRowHeight($bandRow === $row ? 14 : 11);
+        }
+
+        return $lastRow;
+    }
+
+    private function componentColumnWidth(string $name): float
+    {
+        $words = preg_split('/\s+/u', trim($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $longestWord = collect($words)->map(fn (string $word): int => mb_strlen($word))->max() ?? 0;
+
+        return min(12.0, max(5.5, $longestWord + 0.5));
+    }
+
+    private function populatePupilScores(Worksheet $sheet, array $context, array &$identityRows, array $layout): void
+    {
+        $sheet->setCellValue($layout['student_name_cell'], 'Student Name: '.app(SchoolExcel::class)->safeText($context['student']?->user?->name ?? 'Pupil'));
         $components = $context['template']->components;
         $results = $context['results'];
-        $row = 11;
+        $row = $layout['first_score_row'];
         $lastGroup = null;
 
         foreach ($context['subjects'] as $subject) {
@@ -418,10 +539,8 @@ class ResultExcel
                 $sheet->getStyle($cell)->getProtection()->setLocked(
                     $locked ? Protection::PROTECTION_PROTECTED : Protection::PROTECTION_UNPROTECTED,
                 );
-                $sheet->getStyle($cell)->getFill()->setFillType($locked ? Fill::FILL_SOLID : Fill::FILL_NONE);
-                if ($locked) {
-                    $sheet->getStyle($cell)->getFill()->getStartColor()->setARGB('FFE7E9E7');
-                }
+                $sheet->getStyle($cell)->getFill()->setFillType(Fill::FILL_SOLID);
+                $sheet->getStyle($cell)->getFill()->getStartColor()->setARGB($locked ? 'FFE7E9E7' : 'FFF2F2F2');
                 $sheet->getStyle($cell)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_GENERAL);
                 $identityRows[] = [
                     $sheet->getTitle(),
@@ -434,6 +553,20 @@ class ResultExcel
                 ];
             }
             $row++;
+        }
+    }
+
+    /** @param list<Worksheet> $sheets */
+    private function setClassAverageFormulas(array $sheets, string $studentAverageCell, string $classAverageCell): void
+    {
+        foreach ($sheets as $sheet) {
+            $references = collect($sheets)->reject(fn (Worksheet $other): bool => $other === $sheet)
+                ->map(fn (Worksheet $other): string => "'".str_replace("'", "''", $other->getTitle())."'!{$studentAverageCell}")
+                ->values()->all();
+            $formula = $references === []
+                ? '="Overall Class Average:"'
+                : '=IF(COUNT('.implode(',', $references).')=0,"Overall Class Average:","Overall Class Average: "&TEXT(ROUND(AVERAGE('.implode(',', $references).'),1),"0.0"))';
+            $sheet->setCellValue($classAverageCell, $formula);
         }
     }
 
@@ -622,6 +755,53 @@ class ResultExcel
         return 7;
     }
 
+    private function classSchoolHeader(Worksheet $sheet, int $lastColumnNumber, string $title, bool $includeLogo = true): int
+    {
+        $lastColumnNumber = max(6, $lastColumnNumber);
+        $lastColumn = Coordinate::stringFromColumnIndex($lastColumnNumber);
+        if (! $this->schoolProfileLoaded) {
+            $this->schoolProfile = app(CurrentSchoolProfile::class)->landingPage() ?? [];
+            $this->schoolProfileLoaded = true;
+        }
+        $profile = $this->schoolProfile;
+        $school = app(SchoolExcel::class);
+        $sheet->mergeCells('B1:'.$lastColumn.'1')->setCellValue('B1', $school->safeText((string) ($profile['name'] ?? config('app.name'))));
+        $sheet->mergeCells('B2:'.$lastColumn.'2')->setCellValue('B2', filled($profile['address'] ?? null) ? $school->safeText((string) $profile['address']) : '');
+        $sheet->mergeCells('B3:'.$lastColumn.'3')->setCellValue('B3', filled($profile['contact_email'] ?? null) ? $school->safeText((string) $profile['contact_email']) : '');
+        $splitColumn = max(2, (int) floor(($lastColumnNumber + 1) / 2));
+        $leftEnd = Coordinate::stringFromColumnIndex($splitColumn);
+        $rightStart = Coordinate::stringFromColumnIndex($splitColumn + 1);
+        $sheet->mergeCells('A1:A4');
+        $sheet->mergeCells('B4:'.$leftEnd.'4');
+        $sheet->setCellValueExplicit(
+            'B4',
+            filled($profile['contact_phone'] ?? null) ? (string) $profile['contact_phone'] : '',
+            DataType::TYPE_STRING,
+        );
+        $sheet->mergeCells($rightStart.'4:'.$lastColumn.'4')->setCellValue($rightStart.'4', $school->safeText($title));
+
+        $headerRange = 'A1:'.$lastColumn.'4';
+        $textRange = 'B1:'.$lastColumn.'4';
+        $sheet->getStyle($headerRange)->getFont()->setName('Bahnschrift Condensed')->setSize(10);
+        $sheet->getStyle('B1')->getFont()->setBold(true)->setSize(16);
+        $sheet->getStyle($rightStart.'4')->getFont()->setBold(true);
+        $sheet->getStyle($textRange)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+        $sheet->getStyle('B1:'.$lastColumn.'3')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+        $sheet->getStyle('B4:'.$leftEnd.'4')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+        $sheet->getStyle($rightStart.'4:'.$lastColumn.'4')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle('A1:A4')->getBorders()->getOutline()->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFD9D9D9');
+        $sheet->getStyle($textRange)->getBorders()->getOutline()->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFD9D9D9');
+        foreach ([1 => 22, 2 => 17, 3 => 17, 4 => 22] as $line => $height) {
+            $sheet->getRowDimension($line)->setRowHeight($height);
+        }
+        $sheet->getRowDimension(5)->setRowHeight(5);
+        if ($includeLogo) {
+            $this->addLogo($sheet);
+        }
+
+        return 6;
+    }
+
     private function addLogo(Worksheet $sheet): void
     {
         if (! $this->logoPathLoaded) {
@@ -635,7 +815,7 @@ class ResultExcel
         try {
             $drawing = new Drawing;
             $drawing->setName('School logo')->setDescription('School logo')->setPath($path)
-                ->setCoordinates('A1')->setHeight(58)->setWorksheet($sheet);
+                ->setCoordinates('A1')->setResizeProportional(false)->setWidth(95)->setHeight(88)->setWorksheet($sheet);
         } catch (\Throwable) {
             // A missing or unsupported image must never block the class sheet.
         }
@@ -646,10 +826,15 @@ class ResultExcel
         return mb_strtoupper(trim(($term?->name ?? 'Term').', '.($term?->session?->name ?? '').' SESSION'), 'UTF-8');
     }
 
+    private function classTermTitle($term): string
+    {
+        return 'TERMLY REPORT, '.mb_strtoupper(trim(($term?->name ?? 'Term').' '.($term?->session?->name ?? '')), 'UTF-8');
+    }
+
     private function bandFormula(string $percentage, $bands, string $field, ?string $blankWhen = null): string
     {
         $formula = '""';
-        foreach ($bands->sortByDesc('min_score') as $band) {
+        foreach ($bands->sortBy('min_score') as $band) {
             $value = str_replace('"', '""', (string) $band->{$field});
             $formula = 'IF('.$percentage.'>='.$band->min_score.',"'.$value.'",'.$formula.')';
         }

@@ -46,7 +46,7 @@ class HeadRoleAlignmentTest extends TestCase
         ]);
     }
 
-    public function test_work_membership_does_not_widen_head_scope_and_both_entry_points_sync_the_role(): void
+    public function test_head_role_and_one_section_scope_change_together_and_replacement_is_confirmed(): void
     {
         app(HeadAssignments::class)->setSectionHead($this->primary, $this->teacher, $this->admin);
 
@@ -55,43 +55,60 @@ class HeadRoleAlignmentTest extends TestCase
         $this->assertTrue($this->teacher->fresh()->roles()->where('name', 'Head')->exists());
         $this->assertEqualsCanonicalizing([$this->primary->id, $this->secondary->id], $this->teacher->sections()->pluck('sections.id')->all());
 
-        $automatic = Role::create(['name' => 'Automatic helper']);
-        $this->teacher->roles()->attach($automatic);
+        $replacement = $this->user('Existing Secondary Head', $this->roles['Teacher']);
+        app(HeadAssignments::class)->setSectionHead($this->secondary, $replacement, $this->admin);
+
         $this->actingAs($this->admin)->put(route('staff.access.update', $this->teacher), [
-            'role_id' => $this->roles['Teacher']->id,
-            'section_ids' => [$this->primary->id, $this->secondary->id],
-            'head_sections_present' => 1,
-            'head_section_ids' => [$this->primary->id, $this->secondary->id],
+            'role_id' => $this->roles['Head']->id,
+        ])->assertSessionHasErrors(['head_section_id' => 'Choose exactly one Section for this Head.']);
+
+        $this->put(route('staff.access.update', $this->teacher), [
+            'role_id' => $this->roles['Head']->id,
+            'head_section_id' => $this->secondary->id,
+        ])->assertSessionHasErrors('confirm_replace_head');
+        app(TenantContext::class)->set($this->admin->school_id);
+        $this->assertTrue($replacement->fresh()->headSections()->whereKey($this->secondary->id)->exists());
+
+        $this->put(route('staff.access.update', $this->teacher), [
+            'role_id' => $this->roles['Head']->id,
+            'head_section_id' => $this->secondary->id,
+            'confirm_replace_head' => 1,
         ])->assertRedirect(route('staff.access.show', $this->teacher));
         app(TenantContext::class)->set($this->admin->school_id);
-        $this->assertEqualsCanonicalizing(['Automatic helper', 'Head', 'Teacher'], $this->teacher->fresh()->roles()->pluck('name')->all());
+        $this->assertEqualsCanonicalizing(['Head', 'Teacher'], $this->teacher->fresh()->roles()->pluck('name')->all());
+        $this->assertSame([$this->secondary->id], $this->teacher->fresh()->headSections()->pluck('sections.id')->all());
+        $this->assertFalse($replacement->fresh()->roles()->where('name', 'Head')->exists());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'section_head_replaced', 'subject_id' => $this->secondary->id]);
+        $this->assertDatabaseHas('notifications', ['user_id' => $replacement->id, 'title' => 'Head assignment changed']);
+        $this->assertDatabaseHas('notifications', ['user_id' => $this->teacher->id, 'title' => 'Head assignment changed']);
 
         $this->put(route('staff.access.update', $this->teacher), [
             'role_id' => $this->roles['Teacher']->id,
             'section_ids' => [$this->primary->id, $this->secondary->id],
-            'head_sections_present' => 1,
-            'head_section_ids' => [$this->secondary->id],
-        ])->assertRedirect();
-        app(TenantContext::class)->set($this->admin->school_id);
-        $this->assertTrue($this->teacher->fresh()->roles()->where('name', 'Head')->exists());
-
-        $this->put(route('staff.access.update', $this->teacher), [
-            'role_id' => $this->roles['Teacher']->id,
-            'section_ids' => [$this->primary->id, $this->secondary->id],
-            'head_sections_present' => 1,
         ])->assertRedirect();
         app(TenantContext::class)->set($this->admin->school_id);
         $this->assertFalse($this->teacher->fresh()->roles()->where('name', 'Head')->exists());
-        $this->assertTrue($this->teacher->fresh()->roles()->where('name', 'Automatic helper')->exists());
+        $this->assertFalse($this->teacher->fresh()->headSections()->exists());
 
         $this->post(route('staff.accounts.store'), [
-            'name' => 'Forged Head', 'username' => 'forged.head', 'role_id' => $this->roles['Head']->id,
-        ])->assertSessionHasErrors(['role_id' => 'Head is granted by a Head of assignment.']);
+            'name' => 'New Head', 'username' => 'new.head', 'role_id' => $this->roles['Head']->id,
+        ])->assertSessionHasErrors(['head_section_id' => 'Choose exactly one Section for this Head.']);
+
+        $this->post(route('staff.accounts.store'), [
+            'name' => 'New Head', 'username' => 'new.head', 'role_id' => $this->roles['Head']->id,
+            'head_section_id' => $this->primary->id,
+        ])->assertOk();
         app(TenantContext::class)->set($this->admin->school_id);
-        $outsider = $this->user('Outsider', $this->roles['Teacher']);
-        $this->actingAs($outsider)->put(route('staff.access.update', $this->teacher), [
-            'role_id' => $this->roles['Teacher']->id,
-        ])->assertForbidden();
+        $newHead = User::where('username', 'new.head')->firstOrFail();
+        $this->assertTrue($newHead->roles()->where('name', 'Head')->exists());
+        $this->assertSame([$this->primary->id], $newHead->headSections()->pluck('sections.id')->all());
+
+        $newHead->update(['must_change_password' => false]);
+        $this->actingAs($newHead)->get(route('staff.accounts.create'))->assertForbidden();
+        app(TenantContext::class)->set($this->admin->school_id);
+        $bursar = $this->user('Bursar', $this->roles['Bursar']);
+        $this->actingAs($bursar)->get(route('staff.accounts.create'))->assertForbidden();
+        $this->actingAs($this->teacher)->get(route('staff.accounts.create'))->assertForbidden();
     }
 
     public function test_existing_principal_role_is_renamed_without_changing_its_permissions_or_assignments(): void

@@ -39,7 +39,7 @@ class SectionHeadAssignmentTest extends TestCase
             ->assertDontSee('Disabled Teacher');
     }
 
-    public function test_assigning_and_removing_a_head_preserves_roles_scopes_and_audits_changes(): void
+    public function test_assigning_and_moving_a_head_preserves_roles_work_scopes_and_audits_changes(): void
     {
         $fixture = $this->fixture();
         $teacher = $this->user('Teacher Head', 'teacher-head@example.test', $fixture['teacherRole']);
@@ -55,9 +55,10 @@ class SectionHeadAssignmentTest extends TestCase
         $teacher->refresh();
         $this->assertEqualsCanonicalizing(['Head', 'Teacher'], $teacher->roles()->pluck('name')->all());
         $this->assertEqualsCanonicalizing([$primary->id, $secondary->id], $teacher->sections()->pluck('sections.id')->all());
-        $this->assertEqualsCanonicalizing([$primary->id, $secondary->id], $teacher->headSections()->pluck('sections.id')->all());
-        $this->assertDatabaseCount('audit_logs', 2);
+        $this->assertEqualsCanonicalizing([$secondary->id], $teacher->headSections()->pluck('sections.id')->all());
+        $this->assertDatabaseCount('audit_logs', 3);
         $this->assertDatabaseHas('audit_logs', ['action' => 'section_head_assigned', 'subject_id' => $primary->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'section_head_removed', 'subject_id' => $primary->id]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'section_head_assigned', 'subject_id' => $secondary->id]);
 
         $this->put(route('academics.sections.update', $primary), $this->sectionPayload($primary))
@@ -67,7 +68,9 @@ class SectionHeadAssignmentTest extends TestCase
         $this->assertFalse($teacher->fresh()->headSections()->whereKey($primary->id)->exists());
         $this->assertTrue($teacher->fresh()->sections()->whereKey($primary->id)->exists());
 
-        $this->put(route('academics.sections.update', $secondary), $this->sectionPayload($secondary))
+        $this->put(route('academics.sections.update', $secondary), array_merge($this->sectionPayload($secondary), [
+            'confirm_replace_head' => '1',
+        ]))
             ->assertRedirect(route('academics.index'));
         app(TenantContext::class)->set($fixture['school']->id);
         $teacher->refresh();
@@ -76,7 +79,6 @@ class SectionHeadAssignmentTest extends TestCase
         $this->assertFalse($teacher->headSections()->exists());
         $this->assertTrue($teacher->sections()->exists());
         $this->assertDatabaseCount('audit_logs', 4);
-        $this->assertDatabaseHas('audit_logs', ['action' => 'section_head_removed', 'subject_id' => $primary->id]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'section_head_removed', 'subject_id' => $secondary->id]);
     }
 

@@ -50,6 +50,13 @@
   A new request marks older unused rows used. Links expire after the configured
   60 minutes and are single-use. Laravel's stock email-keyed
   `password_reset_tokens` table remains unused because it is not tenant-safe.
+- **staff_imports** — id, school_id, owner_id, status, original_name,
+  stored_path (nullable after completion), file_hash, row_count, ready_count,
+  error_count, report (JSON containing errors and preview only), confirmed_at,
+  expires_at and timestamps. The Admin-only `.xlsx` flow is create-only,
+  capped at 5 MB/200 rows and rechecks the workbook before one atomic apply.
+  Its report never stores temporary passwords; those exist only in the
+  immediate eight-per-A4 credential-slip PDF response.
 - **roles** — id, school_id, name (e.g. School Admin, Head, Teacher, Bursar,
   Parent, Student, Candidate)
 - **permissions** — id, name (e.g. `approve_result`, `confirm_payment`,
@@ -130,14 +137,17 @@
   default false); tenant-scoped many-to-many assignment of people to Sections,
   unique per Section/User pair. Every row is a “works in” membership; only rows
   with `is_head = true` grant Head scope. Assigning Head scope adds the shared
-  Head role without removing existing roles; removal drops Head only when the
-  user heads no other Section. One shared service keeps the role and scope in
-  sync and audits both Staff access and Academics Section assignment. For
+  Head role without removing an existing Teacher role. A person may head exactly
+  one Section, and a Section has one current Head in the management UI. Replacing
+  that Head requires explicit confirmation, writes an audit entry and notifies
+  both people. Removing Head drops the role and Head scope together. One shared
+  service keeps the role and scope in sync for Create staff, Staff access and
+  Academics Section assignment. For
   teacher pickers this direct link,
   a subject-teacher assignment in the Section, or a form-teacher arm in the
   Section marks the teacher as belonging to that Section.
-  Staff access lists ordinary “Works in” membership separately from “Head of”
-  scope. Its base-role selector never offers or removes Head.
+  Create staff and Staff access offer Head with one required “Head of” Section;
+  that same row is also the person's ordinary “Works in” membership.
 - **departments** — id, school_id, name (e.g. Science, Arts); optional
   school-defined Class tag catalog, unique within a school. If empty, no
   Department field, filter, or label is shown.

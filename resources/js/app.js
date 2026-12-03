@@ -272,6 +272,46 @@ const bootHeadPickers = () => {
     });
 };
 
+const bootStaffRoleForms = () => {
+    document.querySelectorAll('[data-staff-role-form]').forEach((form) => {
+        if (form.dataset.roleReady) return;
+        form.dataset.roleReady = 'true';
+        const role = form.querySelector('[data-staff-role]');
+        const work = form.querySelector('[data-work-sections]');
+        const head = form.querySelector('[data-head-section]');
+        const confirm = form.querySelector('[data-head-replace-confirm]');
+        const confirmText = form.querySelector('[data-head-replace-text]');
+        const accountName = () => (form.querySelector('input[name="name"]')?.value
+            || document.querySelector('.ad-page-head h1')?.textContent || '').trim();
+        const updateReplacement = () => {
+            const selected = form.querySelector('input[name="head_section_id"]:checked');
+            const current = selected?.dataset.currentHead?.trim() || '';
+            const replacing = current !== '' && current !== accountName();
+            if (confirm) confirm.hidden = !replacing;
+            if (confirmText && replacing) {
+                const section = selected.closest('label')?.querySelector('.ad-tick-main')?.childNodes[0]?.textContent?.trim() || 'this Section';
+                confirmText.textContent = `Replace ${current} as Head of ${section}?`;
+            }
+        };
+        const update = () => {
+            const isHead = role?.value !== '' && role.value === form.dataset.headRoleId;
+            if (work) work.hidden = isHead;
+            if (head) head.hidden = !isHead;
+            work?.querySelectorAll('input').forEach((input) => { input.disabled = isHead; });
+            head?.querySelectorAll('input[name="head_section_id"]').forEach((input) => {
+                input.disabled = !isHead;
+                input.required = isHead;
+            });
+            if (!isHead && confirm) confirm.hidden = true;
+            if (isHead) updateReplacement();
+        };
+        role?.addEventListener('change', update);
+        form.querySelector('input[name="name"]')?.addEventListener('input', updateReplacement);
+        head?.addEventListener('change', updateReplacement);
+        update();
+    });
+};
+
 const bootRoleDashboardTabs = () => {
     document.querySelectorAll('[data-role-tabs]').forEach((tabs) => {
         if (tabs.dataset.ready) return;
@@ -425,26 +465,69 @@ const bootTeacherAssignmentGrids = () => {
         const original = new Set(JSON.parse(form.dataset.originalPairs || '[]').map(String));
         const summary = form.querySelector('[data-grid-summary]');
         const warning = form.querySelector('[data-grid-warning]');
+        const save = form.querySelector('[data-grid-save]');
+        const rowControls = [...form.querySelectorAll('[data-grid-row-all]')];
+        const columnControls = [...form.querySelectorAll('[data-grid-column-all]')];
+        form.querySelectorAll('.tag-all-control[hidden]').forEach((control) => { control.hidden = false; });
+        const matchingBoxes = (control) => boxes.filter((box) => (
+            control.matches('[data-grid-row-all]')
+                ? box.dataset.subjectId === control.dataset.gridRowAll
+                : box.dataset.classId === control.dataset.gridColumnAll
+        ));
+        const updateControl = (control) => {
+            const matching = matchingBoxes(control);
+            const checked = matching.filter((box) => box.checked).length;
+            control.disabled = matching.length === 0;
+            control.checked = matching.length > 0 && checked === matching.length;
+            control.indeterminate = checked > 0 && checked < matching.length;
+            control.closest('.tag-all-control')?.classList.toggle('is-active', control.checked || control.indeterminate);
+        };
         const update = () => {
             const selected = new Set(boxes.filter((box) => box.checked).map((box) => box.value));
             const adding = [...selected].filter((key) => !original.has(key)).length;
             const removed = boxes.filter((box) => original.has(box.value) && !box.checked);
-            if (summary) summary.textContent = `Adding ${adding}, removing ${removed.length}`;
+            rowControls.forEach(updateControl);
+            columnControls.forEach(updateControl);
+            if (summary) {
+                summary.replaceChildren();
+                if (adding === 0 && removed.length === 0) {
+                    const unchanged = document.createElement('span');
+                    unchanged.className = 'tag-summary-none';
+                    unchanged.textContent = 'No changes';
+                    summary.append(unchanged);
+                } else {
+                    if (adding > 0) {
+                        const added = document.createElement('span');
+                        added.className = 'tag-summary-chip tag-summary-add';
+                        added.textContent = `+${adding} adding`;
+                        summary.append(added);
+                    }
+                    if (removed.length > 0) {
+                        const removedChip = document.createElement('span');
+                        removedChip.className = 'tag-summary-chip tag-summary-remove';
+                        removedChip.textContent = `-${removed.length} removing`;
+                        summary.append(removedChip);
+                    }
+                }
+            }
+            if (save) save.disabled = adding === 0 && removed.length === 0;
             const affected = removed.reduce((total, box) => total + Number(box.dataset.resultCount || 0), 0);
             if (warning) {
                 warning.hidden = affected === 0;
                 warning.textContent = `${affected} current-term Draft, Submitted or Returned result${affected === 1 ? '' : 's'} stay on record after removal.`;
             }
         };
-        form.addEventListener('change', (event) => { if (event.target.matches('[data-grid-pair]')) update(); });
+        form.addEventListener('change', (event) => {
+            if (event.target.matches('[data-grid-pair]')) update();
+            if (event.target.matches('[data-grid-row-all], [data-grid-column-all]')) {
+                matchingBoxes(event.target).forEach((box) => { box.checked = event.target.checked; });
+                update();
+            }
+        });
         form.addEventListener('click', (event) => {
-            const row = event.target.closest('[data-grid-row]');
-            const column = event.target.closest('[data-grid-column]');
             const clear = event.target.closest('[data-grid-clear]');
-            if (!row && !column && !clear) return;
-            const matching = clear ? boxes : boxes.filter((box) => row ? box.dataset.subjectId === row.dataset.gridRow : box.dataset.classId === column.dataset.gridColumn);
-            const next = clear ? false : matching.some((box) => !box.checked);
-            matching.forEach((box) => { box.checked = next; });
+            if (!clear) return;
+            boxes.forEach((box) => { box.checked = false; });
             update();
         });
         update();
@@ -484,6 +567,7 @@ const bootOakUi = () => {
     bootAssignmentForms();
     bootResultSectionForms();
     bootHeadPickers();
+    bootStaffRoleForms();
     bootRoleDashboardTabs();
     bootGuestForms();
     bootSheetOpeners();

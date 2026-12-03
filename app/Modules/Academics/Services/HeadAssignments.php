@@ -8,6 +8,7 @@ use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditRecorder;
 use App\Modules\Core\Services\SessionRevoker;
 use App\Modules\Core\TenantContext;
+use App\Modules\Notifications\Services\InAppNotifications;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -19,48 +20,91 @@ class HeadAssignments
         private readonly SessionRevoker $sessions,
     ) {}
 
-    public function setSectionHead(Section $section, ?User $head, User $actor): Section
+    public function setSectionHead(Section $section, ?User $head, User $actor, bool $confirmReplacement = false): Section
     {
         Gate::forUser($actor)->authorize('view_all_sections');
         if ($head && ((int) $head->school_id !== (int) $section->school_id || $head->status !== User::STATUS_ACTIVE)) {
             throw ValidationException::withMessages(['head_user_id' => 'Choose an active staff account from this school.']);
         }
 
-        return DB::transaction(function () use ($section, $head, $actor): Section {
+        $current = $section->heads()->orderBy('users.name')->first();
+        if ($current && (! $head || ! $current->is($head)) && ! $confirmReplacement) {
+            $replacement = $head?->name ?? 'no Head';
+            throw ValidationException::withMessages([
+                'confirm_replace_head' => "{$current->name} is currently Head of {$section->name}. Confirm replacing them with {$replacement}.",
+            ]);
+        }
+
+        $changes = DB::transaction(function () use ($section, $head, $actor): array {
             $before = $section->heads()->get();
             $newIds = $head ? [$head->id] : [];
+            $removed = collect();
 
-            foreach ($before->reject(fn (User $user): bool => in_array($user->id, $newIds, true)) as $removed) {
-                $this->setScope($removed, $section, false, $actor);
+            if ($head) {
+                foreach ($head->headSections()->whereKeyNot($section->id)->get() as $otherSection) {
+                    $this->setScope($head, $otherSection, false, $actor);
+                }
+            }
+
+            foreach ($before->reject(fn (User $user): bool => in_array($user->id, $newIds, true)) as $previous) {
+                $this->setScope($previous, $section, false, $actor);
+                $removed->push($previous);
             }
             if ($head && ! $before->contains(fn (User $user): bool => $user->is($head))) {
                 $this->setScope($head, $section, true, $actor);
             }
 
-            return $section->refresh()->load('heads');
-        });
-    }
+            if ($removed->isNotEmpty() && $head) {
+                $this->audit->record($actor, 'section_head_replaced', $section, [
+                    'previous_head_user_ids' => $removed->pluck('id')->all(),
+                    'new_head_user_id' => $head->id,
+                ], 'Academics', $removed->pluck('name')->join(', ').' replaced by '.$head->name.' as Head of '.$section->name.'.');
+            }
 
-    /** @param list<int|string> $sectionIds */
-    public function syncUser(User $user, array $sectionIds, User $actor): User
-    {
-        Gate::forUser($actor)->authorize('view_all_sections');
-        $ids = collect($sectionIds)->map(fn ($id): int => (int) $id)->filter()->unique()->values();
-        if (Section::whereIn('id', $ids)->count() !== $ids->count()) {
-            throw ValidationException::withMessages(['head_section_ids' => 'Choose Head Sections from this school only.']);
+            return [
+                'section' => $section->refresh()->load('heads'),
+                'removed' => $removed,
+                'assigned' => $head && ! $before->contains(fn (User $user): bool => $user->is($head)) ? $head : null,
+            ];
+        });
+
+        foreach ($changes['removed'] as $removed) {
+            app(InAppNotifications::class)->send(
+                [$removed->id],
+                'Head assignment changed',
+                'You are no longer Head of '.$section->name.'.',
+                '/dashboard',
+            );
+        }
+        if ($changes['assigned']) {
+            app(InAppNotifications::class)->send(
+                [$changes['assigned']->id],
+                'Head assignment changed',
+                'You are now Head of '.$section->name.'.',
+                '/dashboard',
+            );
         }
 
-        return DB::transaction(function () use ($user, $ids, $actor): User {
-            $current = $user->headSections()->get()->keyBy('id');
-            foreach ($current->keys()->diff($ids) as $sectionId) {
-                $this->setScope($user, $current[(int) $sectionId], false, $actor);
-            }
-            foreach ($ids->diff($current->keys()) as $sectionId) {
-                $this->setScope($user, Section::findOrFail((int) $sectionId), true, $actor);
-            }
+        return $changes['section'];
+    }
 
-            return $user->refresh()->load(['roles', 'sections', 'headSections']);
-        });
+    public function syncUser(User $user, int|string|null $sectionId, User $actor, bool $confirmReplacement = false): User
+    {
+        Gate::forUser($actor)->authorize('view_all_sections');
+        $sectionId = filled($sectionId) ? (int) $sectionId : null;
+        if ($sectionId !== null && ! Section::whereKey($sectionId)->exists()) {
+            throw ValidationException::withMessages(['head_section_id' => 'Choose one Head Section from this school.']);
+        }
+
+        if ($sectionId === null) {
+            foreach ($user->headSections()->get() as $section) {
+                $this->setSectionHead($section, null, $actor, true);
+            }
+        } else {
+            $this->setSectionHead(Section::findOrFail($sectionId), $user, $actor, $confirmReplacement);
+        }
+
+        return $user->refresh()->load(['roles', 'sections', 'headSections']);
     }
 
     private function setScope(User $user, Section $section, bool $assigned, User $actor): void

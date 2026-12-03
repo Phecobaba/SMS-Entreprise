@@ -26,6 +26,9 @@ class RoleAuthority
         $actorRank = $actorRole ? $this->rank($actorRole->name) : null;
 
         return Role::orderBy('name')->get()->filter(function (Role $role) use ($actorRole, $actorRank): bool {
+            if ($role->name === 'Head' && $actorRole?->name !== 'School Admin') {
+                return false;
+            }
             $rank = $this->rank($role->name);
             if ($rank === null) {
                 return $actorRole?->name === 'School Admin';
@@ -51,9 +54,11 @@ class RoleAuthority
         $actorRole = $this->primaryRole($actor);
         $actorRank = $actorRole ? $this->rank($actorRole->name) : null;
         $targetRank = $this->rank($role->name);
-        $allowed = $targetRank === null
+        $allowed = $role->name === 'Head' && $actorRole?->name !== 'School Admin'
+            ? false
+            : ($targetRank === null
             ? $actorRole?->name === 'School Admin'
-            : $actorRank !== null && $targetRank <= $actorRank;
+            : $actorRank !== null && $targetRank <= $actorRank);
 
         if (! $allowed) {
             throw ValidationException::withMessages(['role_id' => $message]);

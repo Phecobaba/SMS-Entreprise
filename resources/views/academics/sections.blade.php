@@ -32,6 +32,9 @@
                             <div class="oak-field"><label>Head title</label><input name="head_title" required maxlength="100" value="{{ $section->head_title }}"><small>Used for the section head's comment on report cards.</small></div>
                             <div class="oak-field"><label>Learners are called</label><select name="learner_term" required><option value="Pupil" @selected($section->learner_term === 'Pupil')>Pupil</option><option value="Student" @selected($section->learner_term === 'Student')>Student</option></select></div>
                             @include('academics._head-picker', ['pickerId' => 'section-head-'.$section->id, 'selectedHeadId' => old('head_user_id', $section->heads->first()?->id)])
+                            @if($section->heads->first())
+                                <label class="ad-tick ac-head-confirm ad-wide"><input type="checkbox" name="confirm_replace_head" value="1" @checked(old('confirm_replace_head'))><span class="ad-tick-main">Replace {{ $section->heads->first()->name }} as Head of {{ $section->name }}?</span></label>
+                            @endif
                             <div class="ad-wide"><button class="oak-btn oak-btn-primary">Save section</button></div>
                         </form>
                     </details>

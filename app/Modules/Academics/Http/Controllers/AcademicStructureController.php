@@ -42,11 +42,12 @@ class AcademicStructureController extends Controller
             'head_title' => ['required', 'string', 'max:100'],
             'learner_term' => ['required', Rule::in(['Pupil', 'Student'])],
             'head_user_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('school_id', $context->id())],
+            'confirm_replace_head' => ['nullable', 'boolean'],
         ]);
         $head = isset($data['head_user_id']) ? app(SchoolUserDirectory::class)->activeStaffAccount((int) $data['head_user_id']) : null;
         DB::transaction(function () use ($administration, $data, $head, $request): void {
             $section = $administration->createSection($data['name'], $data['head_title'], $request->user(), $data['learner_term']);
-            $administration->assignHead($section, $head, $request->user());
+            $administration->assignHead($section, $head, $request->user(), $request->boolean('confirm_replace_head'));
         });
 
         return redirect()->route('academics.index')->with('status', 'Section added. Assign every level before using section-scoped work.');
@@ -60,10 +61,11 @@ class AcademicStructureController extends Controller
             'head_title' => ['required', 'string', 'max:100'],
             'learner_term' => ['required', Rule::in(['Pupil', 'Student'])],
             'head_user_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('school_id', $context->id())],
+            'confirm_replace_head' => ['nullable', 'boolean'],
         ]);
         $head = isset($data['head_user_id']) ? app(SchoolUserDirectory::class)->activeStaffAccount((int) $data['head_user_id']) : null;
         DB::transaction(function () use ($administration, $data, $head, $request, $section): void {
-            $administration->assignHead($section, $head, $request->user());
+            $administration->assignHead($section, $head, $request->user(), $request->boolean('confirm_replace_head'));
             $section->update(['name' => trim($data['name']), 'head_title' => trim($data['head_title']), 'learner_term' => $data['learner_term']]);
         });
 

@@ -58,7 +58,7 @@ class AccountFoundationsTest extends TestCase
 
         $this->actingAs($head)->get(route('staff.accounts.create'))
             ->assertOk()->assertDontSee('School Admin')
-            ->assertDontSee('Head (Principal)')->assertSee('Head is granted later')->assertSee('Teacher');
+            ->assertDontSee('>Head<', false)->assertSee('Teacher');
         $this->post(route('staff.accounts.store'), [
             'name' => 'Forged Admin', 'username' => 'forged.admin',
             'role_id' => $this->roleIds['School Admin'],
@@ -75,7 +75,7 @@ class AccountFoundationsTest extends TestCase
         $this->actingAs($this->admin)->post(route('staff.accounts.store'), [
             'name' => 'No Section Head', 'username' => 'no.section',
             'role_id' => $this->roleIds['Head'],
-        ])->assertSessionHasErrors(['role_id' => 'Head is granted by a Head of assignment.']);
+        ])->assertSessionHasErrors(['head_section_id' => 'Choose exactly one Section for this Head.']);
 
         app(TenantContext::class)->set(1);
         $otherSchool = School::create(['name' => 'Other']);
@@ -85,8 +85,8 @@ class AccountFoundationsTest extends TestCase
         $this->actingAs($this->admin)->post(route('staff.accounts.store'), [
             'name' => 'Outside Head', 'username' => 'outside.head',
             'role_id' => $this->roleIds['Head'],
-            'section_ids' => [$outside->id],
-        ])->assertSessionHasErrors('role_id');
+            'head_section_id' => $outside->id,
+        ])->assertSessionHasErrors('head_section_id');
     }
 
     public function test_one_time_credentials_force_password_change_and_leave_no_plaintext_trace(): void

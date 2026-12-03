@@ -27,8 +27,8 @@ class StaffAccountController extends Controller
     public function create(Request $request, RoleAuthority $roles): View
     {
         return view('core.staff-add', [
-            'roles' => $roles->baseRolesActorMayAssign($request->user()),
-            'sections' => Section::orderBy('name')->get(),
+            'roles' => $roles->rolesActorMayAssign($request->user()),
+            'sections' => Section::with('heads')->orderBy('name')->get(),
         ]);
     }
 
@@ -39,6 +39,8 @@ class StaffAccountController extends Controller
             'role_id' => ['required', 'integer'],
             'section_ids' => ['array'],
             'section_ids.*' => ['integer'],
+            'head_section_id' => ['nullable', 'integer'],
+            'confirm_replace_head' => ['nullable', 'boolean'],
             'username' => ['required', 'string', 'max:30'],
             'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->where('school_id', app(TenantContext::class)->id())],
         ]);
@@ -63,10 +65,10 @@ class StaffAccountController extends Controller
 
         return view('core.staff-access-show', [
             'account' => $user,
-            'roles' => $roles->baseRolesActorMayAssign($request->user()),
-            'sections' => Section::orderBy('name')->get(),
+            'roles' => $roles->rolesActorMayAssign($request->user()),
+            'sections' => Section::with('heads')->orderBy('name')->get(),
             'baseRole' => $roles->primaryBaseRole($user),
-            'canAssignHeads' => $request->user()->can('view_all_sections'),
+            'selectedRole' => $user->roles->firstWhere('name', 'Head') ?? $roles->primaryBaseRole($user),
             'viewOnly' => ! $roles->mayManage($actor, $user),
             'ownAccount' => $user->is($request->user()),
             'staffRecord' => Staff::where('user_id', $user->id)->first(),
@@ -88,21 +90,16 @@ class StaffAccountController extends Controller
             'role_id' => ['required', 'integer'],
             'section_ids' => ['array'],
             'section_ids.*' => ['integer'],
-            'head_section_ids' => ['array'],
-            'head_section_ids.*' => ['integer'],
-            'head_sections_present' => ['nullable', 'boolean'],
+            'head_section_id' => ['nullable', 'integer'],
+            'confirm_replace_head' => ['nullable', 'boolean'],
         ]);
         $role = Role::findOrFail((int) $data['role_id']);
-        $headSectionIds = $request->user()->can('view_all_sections')
-            ? ($request->boolean('head_sections_present')
-                ? ($data['head_section_ids'] ?? [])
-                : $user->headSections()->pluck('sections.id')->all())
-            : null;
         $credentials->changeAccess(
             $user->loadMissing(['roles', 'headSections']),
             $role,
             $data['section_ids'] ?? [],
-            $headSectionIds,
+            $data['head_section_id'] ?? null,
+            $request->boolean('confirm_replace_head'),
             $request->user()->loadMissing('roles'),
         );
 

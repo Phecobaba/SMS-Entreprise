@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Staff HR</title>@vite(['resources/css/app.css','resources/js/app.js'])</head><body id="top">
 @include('core._shell-start')
 <main class="ad-page w1-page">
-    <header class="ad-page-head"><div><p class="ad-eyebrow">People</p><h1>Staff HR</h1><p>Employment records, salary history and private staff information.</p></div><a class="oak-btn oak-btn-primary" href="#add-employment-record"><x-icon name="plus" />Add employment record</a></header>
+    <header class="ad-page-head"><div><p class="ad-eyebrow">People</p><h1>Staff HR</h1><p>Employment records, salary history and private staff information.</p></div><div class="ad-actions">@can('create_staff')<a class="oak-btn oak-btn-secondary" href="{{ route('staff.imports.create') }}">Upload staff</a>@endcan<a class="oak-btn oak-btn-primary" href="#add-employment-record"><x-icon name="plus" />Add employment record</a></div></header>
     @if(session('status'))<div class="oak-notice oak-notice-success">{{ session('status') }}</div>@endif
     @if($errors->any())<div class="oak-notice oak-notice-danger" role="alert">{{ $errors->first() }}</div>@endif
     @php

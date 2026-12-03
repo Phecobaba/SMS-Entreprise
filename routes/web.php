@@ -27,6 +27,7 @@ use App\Modules\Core\Http\Controllers\PasswordController;
 use App\Modules\Core\Http\Controllers\PasswordRecoveryController;
 use App\Modules\Core\Http\Controllers\SchoolProfileController;
 use App\Modules\Core\Http\Controllers\StaffAccountController;
+use App\Modules\Core\Http\Controllers\StaffImportController;
 use App\Modules\ENotes\Http\Controllers\ENoteController;
 use App\Modules\LandingPage\Http\Controllers\LandingPageController;
 use App\Modules\Notifications\Http\Controllers\NotificationController;
@@ -110,6 +111,11 @@ Route::middleware('auth')->group(function (): void {
 Route::middleware(['auth', 'can:create_staff'])->prefix('staff')->name('staff.')->group(function (): void {
     Route::get('/add', [StaffAccountController::class, 'create'])->name('accounts.create');
     Route::post('/add', [StaffAccountController::class, 'store'])->name('accounts.store');
+    Route::get('/upload', [StaffImportController::class, 'create'])->name('imports.create');
+    Route::get('/upload/template', [StaffImportController::class, 'template'])->name('imports.template');
+    Route::post('/upload/check', [StaffImportController::class, 'check'])->name('imports.check');
+    Route::get('/upload/{import}', [StaffImportController::class, 'show'])->name('imports.show');
+    Route::post('/upload/{import}/confirm', [StaffImportController::class, 'confirm'])->name('imports.confirm');
 });
 
 Route::middleware(['auth', 'can:manage_staff_access'])->prefix('staff/access')->name('staff.access.')->group(function (): void {

@@ -23,9 +23,9 @@ class SectionAdministration
         return Section::create(['name' => trim($name), 'head_title' => trim($headTitle), 'learner_term' => $learnerTerm]);
     }
 
-    public function assignHead(Section $section, ?User $head, User $actor): Section
+    public function assignHead(Section $section, ?User $head, User $actor, bool $confirmReplacement = false): Section
     {
-        return app(HeadAssignments::class)->setSectionHead($section, $head, $actor);
+        return app(HeadAssignments::class)->setSectionHead($section, $head, $actor, $confirmReplacement);
     }
 
     public function createDepartment(string $name, User $actor): Department

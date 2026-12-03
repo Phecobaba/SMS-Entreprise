@@ -224,9 +224,17 @@ class ResultEntryGrid
 
     private function subjects(int $classId): Collection
     {
-        return Subject::whereIn('id', ClassSubject::where('class_id', $classId)->select('subject_id'))
-            ->orderByRaw("CASE WHEN group_label IS NULL OR group_label = '' THEN 1 ELSE 0 END")
-            ->orderBy('group_label')->orderBy('display_order')->orderBy('name')->get();
+        $subjects = Subject::whereIn('id', ClassSubject::where('class_id', $classId)->select('subject_id'))
+            ->orderBy('display_order')->orderBy('name')->get();
+        $groupOrder = $subjects->filter(fn (Subject $subject): bool => filled($subject->group_label))
+            ->groupBy('group_label')->map(fn (Collection $group): int => (int) $group->min('display_order'));
+
+        return $subjects->sortBy(fn (Subject $subject): string => implode('|', [
+            filled($subject->group_label) ? '0' : '1',
+            str_pad((string) ($groupOrder[$subject->group_label] ?? PHP_INT_MAX), 10, '0', STR_PAD_LEFT),
+            str_pad((string) $subject->display_order, 10, '0', STR_PAD_LEFT),
+            mb_strtolower($subject->name),
+        ]))->values();
     }
 
     private function assertWarningConfirmed(array $missing, bool $confirmed, string $unit): void

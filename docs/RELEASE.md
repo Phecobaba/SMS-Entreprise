@@ -6,8 +6,14 @@ artifacts.
 
 ## This release
 
-This release contains R2.3 and R2.4. It has **no new database migration**.
-Do not run `migrate` solely for this release.
+This release contains R2.5, R2.5b, R2.5c and R2.6. It includes one additive
+migration:
+
+- `2026_12_03_000100_create_staff_imports.php` creates the tenant-scoped,
+  short-lived staging records used by the Admin-only bulk staff `.xlsx`
+  preview and atomic apply flow. It does not alter existing staff accounts.
+
+Back up the production database, then run the migration command in step 6.
 
 ## Update the server
 

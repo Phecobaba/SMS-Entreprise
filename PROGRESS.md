@@ -70,6 +70,87 @@ No task is currently in progress.
 
 ## Completed
 
+- **R2.6 — bulk staff upload (completed 2026-12-03).** School Admins can
+  download the protected `.xlsx` template, check up to 200 rows, review every
+  row as **Will create** or **Error**, and atomically create Teacher, Head and
+  Bursar accounts with their Section scope and non-sensitive Staff HR record.
+  The flow reuses the staff-account and Head-assignment services, refuses
+  portal/Admin roles and occupied Head Sections, leaves uploaded email
+  addresses unverified, and never creates teaching or Class-manager
+  assignments. Apply returns the existing cut-out credential PDF in groups of
+  eight per A4 page; plaintext passwords exist only in that one response. The
+  guarded QA browser pass covered the template, clean preview/apply, grouped
+  error rows and PDF response at 1280, 768 and 390 pixels with no overflow or
+  main-content target below 44px. Focused post-view checks passed **5 tests,
+  67 assertions**; the PHP 8.2 full suite passed **367 tests, 4,623
+  assertions** in **697.89 seconds**; Pint, `git diff --check` and the Vite
+  production build passed. Migration:
+  `2026_12_03_000100_create_staff_imports.php`. Definition of Done met.
+
+- **R2.5c — class-manager workbook polish (completed 2026-12-03).**
+  Phone values are now explicit strings without a visible apostrophe; A1:A4 is
+  one merged logo cell with only an outer border; component headings use widths
+  that keep whole words together and the Subject Average column is 9 wide. The
+  grading system is one outer box with balanced, borderless band entries for
+  odd and even scales. Fixed header height and separation are covered with full,
+  empty and address-only School Profile contact details. The existing workbook
+  round trip remains green. LibreOffice was unavailable locally, so the review
+  used PhpSpreadsheet values, types, merges, widths, borders and row heights as
+  permitted by the task. Focused tests passed **9 tests, 271 assertions**; the
+  PHP 8.2 suite passed **363 tests, 4,545 assertions** in **618.94 seconds**;
+  Pint and `git diff --check` passed. No migration. Definition of Done met.
+
+- **R2.5b — class-manager workbook visual match (completed 2026-12-03).**
+  The pupil sheet now follows the supplied school workbook's compact portrait
+  structure: a fixed logo/contact header, two grey pupil-summary rows, narrow
+  component columns with a tall grey score header, compact Subject rows, and
+  comment/date boxes before the grading and signature band. Existing formulas,
+  Grade rules, hidden identities, sheet protection and the download → Preview
+  → Apply workflow remain intact. Formula evidence covers class averages and
+  every Grade boundary; exact unlocked cells and workbook round trips are
+  tested. Native LibreOffice rendering could not be run because LibreOffice was
+  unavailable and its installer download timed out, so the visual comparison
+  used a PhpSpreadsheet HTML render in headless Chrome and records that
+  limitation. Focused workbook tests passed **8 tests, 245 assertions**; the
+  PHP 8.2 suite passed **362 tests, 4,519 assertions** in **957.77 seconds**;
+  Pint and `git diff --check` passed. No migration. Definition of Done met.
+
+- **R2.4b — Assign subject teachers select-all and live-summary fixes
+  (completed 2026-12-02).** The teacher-first grid now uses separate accessible
+  **All** checkboxes for each Subject row and Class column, including checked and
+  mixed states while ignoring unavailable pairs. The sticky bar reports **No
+  changes** or explicit adding/removing chips, disables Save when unchanged,
+  preserves the existing-results warning, and leaves enough space below the
+  final row. The old production symptom was consistent with stale Vite assets:
+  the guarded QA build attached without console errors and its old buttons did
+  update, but they had no group state and Save never disabled. The other R2.x
+  select-all controls use separate working markup and needed no change. Browser
+  clicks covered a single pair, row All, column All, Clear, Save and reload at
+  1280, 768 and 390 pixels; no page overflow, covered row or target below 44px
+  remained. PHP 8.2 suite: **362 passed, 4,508 assertions**; the focused
+  assignment suite passed **9 tests, 99 assertions**; Pint, `git diff --check`
+  and the Vite production build passed.
+
+- **R2.5 — Head role on staff creation and class-manager workbook fixes
+  (completed 2026-12-02).** Create staff, Staff access and the Academics
+  Section picker now share one Head-assignment service: School Admin chooses
+  exactly one Head Section, an occupied Section requires explicit replacement
+  confirmation, role and Section scope change together, replacement is audited
+  and both people are notified, while Teacher + Head remains valid. The
+  class-manager workbook now tests the highest Grade-scale threshold first,
+  uses stored remarks and half-up whole-number percentages, matches the school
+  sheet's headings/comment labels/next-Term line, averages the other pupil tabs,
+  orders grouped Subjects by Group and display order, skips Group rows in
+  formulas, and removes empty School Profile header lines. The Subject-teacher
+  workbook remains unchanged. Formula evaluation covers every Primary and JS
+  boundary, a reduced scale and blank scores; the 42-pupil workbook generated
+  in **8.097 seconds** and its download/preview/apply round trip passed. Guarded
+  QA checks at 1280, 768 and 390 pixels found no horizontal overflow or target
+  below 44px. The throwaway QA database and browser files were deleted and the
+  persistent development database fingerprint was unchanged. PHP 8.2 suite:
+  **362 passed, 4,508 assertions**; Pint, `git diff --check` and Vite production
+  build passed. No migration. Definition of Done met.
+
 - **R2.4 — teacher-first assignment grid, score-grid grade display, teacher
   dashboard cards and Class-manager panel behaviour (completed 2026-12-01).**
   The teacher-first workflow is now one Section-scoped Subject-by-Class grid
@@ -2166,6 +2247,9 @@ Phase 4 exit criteria are verified below for historical handoff context.
 
 ## Decisions Log
 
+| 2026-12-03 | **R2.6 bulk staff upload:** the Admin-only `create_staff` flow accepts create-only `.xlsx` files of at most 5 MB/200 rows. It allows Teacher, Head and Bursar roles (including comma-separated combinations), requires existing work/Head Sections, never replaces a current Head, and creates the non-sensitive Staff HR record but no salary, teaching assignment or Class manager. Email is optional, unique and unconfirmed. Blank usernames use `firstname.lastname` plus the existing numeric collision suffix. One atomic apply emits one-time eight-per-A4 credential slips; plaintext passwords never enter preview, persistence, logs, audits or notifications. | Adds bounded bulk account setup without weakening the single-account, Head-scope or credential rules. | Owner decisions: R2.6 |
+| 2026-12-02 | Head is offered on Create staff and Staff access only to School Admin. Choosing it requires exactly one “Head of” Section and the shared Head-assignment service changes role and scope together; a person heads one Section, replacement requires explicit confirmation and notifies both people, while an existing Teacher role may remain alongside Head. | Makes the staff-account forms and the Academics Section picker use one auditable source of truth for Head access. | Owner decisions: R2.5 |
+| 2026-12-02 | Class-manager workbooks use each Section's complete live Grade scale, whole-number rounded percentages and stored remarks; the generated formula tests the highest threshold first and leaves blank rows ungraded. The sheet follows the supplied school workbook wording/group order, includes a blank-safe average of the other pupil tabs, and omits empty School Profile lines. | Fixes the all-F formula defect and reconciles the workbook with the school's operational sheet without changing the Subject-teacher workbook flow. | Owner decisions: R2.5 |
 | 2026-12-01 | The teacher-first **Assign subject teachers** view is one Section-scoped Subject-by-Class grid with offered pairs only, row/column conveniences and one transactional save; unticked pairs are removed only inside that Section, while the subject-first view stays unchanged. | Makes many assignments manageable without weakening existing eligibility, Section and offered-pair enforcement. | Owner decisions: R2.4 |
 | 2026-12-01 | Subject teachers receive **Pupils I teach**, **Subjects to finish** and **Approved so far** dashboard cards; any Class manager receives **My class**, **Attendance today** and **To finish** instead. Attendance never appears for a teacher without a managed Class. | Counts and links now reflect the teacher's actual responsibility instead of the first assignment or first managed arm. | Owner decisions: R2.4 |
 | 2026-11-30 | Class-manager Excel workbooks follow the school's Year 6 sheet: School Profile logo/contact header, real Term/Session title, pupil/Class/population summary, component maxima, grouped Subjects, subject percentage and grade, overall average/grade, grading key, signature lines and comment areas. Subject-teacher workbooks keep their simple grid with the same school header. | Keeps offline Result entry familiar while preserving the R2 hidden identities, protection and preview/apply workflow. | Owner decisions: R2.3 |
